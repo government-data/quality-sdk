@@ -279,6 +279,25 @@ fn a_module_with_secrets_only_needs_no_core_feature() {
 }
 
 #[test]
+fn the_core_gets_its_secrets_alone_without_a_machine_copy_or_a_qd_line() {
+    // The core's own module (as its package's manifest): its `.env` is the
+    // installer's and its `QD_MACHINE_DIR` the source of every copy.
+    let core = Manifest::parse(&format!(
+        "name: {}\nversion: 1.3.0\nsecrets: {{ uid: 65532, generate: [{{ name: k }}] }}\n",
+        crate::CORE
+    ))
+    .unwrap();
+    assert!(provision::provides_anything(&core));
+    let p = FakeProvision::default();
+    for _ in 0..2 {
+        provision::provision(&p, &core, &[], &mut |_| Ok(())).unwrap();
+    }
+    assert!(p.secret_of(crate::CORE, "k").is_some());
+    assert!(p.machine.borrow().is_empty());
+    assert!(!p.env.borrow().contains_key(crate::CORE));
+}
+
+#[test]
 fn a_new_version_gets_its_new_needs_and_twice_is_once() {
     let f = fake();
     add(&f, "bi").unwrap();

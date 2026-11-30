@@ -76,13 +76,16 @@ impl Installer for Fake {
         Ok(Offer {
             version: v.into(),
             modules: [
+                ("docs".into(), module.clone()),
                 ("quality-data".into(), module.clone()),
                 ("reports".into(), module),
             ]
             .into(),
-            // `reports` requires what `quality-data` provides: put after it.
+            // `reports` requires what `quality-data` provides: put after it;
+            // `docs` requires nothing and still starts after the core.
             packages: vec![
                 package("reports", &["db"], &[]),
+                package("docs", &[], &[]),
                 package("quality-data", &[], &["db"]),
             ],
             notes: String::new(),
@@ -153,14 +156,16 @@ fn setup(name: &str) -> (Fake, Files, PathBuf) {
     (fake, files, dir)
 }
 
-const PREPARE: [&str; 7] = [
+const PREPARE: [&str; 9] = [
     "choose 1.0.0",
+    "download docs",
     "download quality-data",
     "download reports",
     "pull 1.0.0",
+    "put_package docs",
     "put_package quality-data",
     "put_package reports",
-    "put_version 1.0.0 quality-data,reports",
+    "put_version 1.0.0 quality-data,docs,reports",
 ];
 
 /// Run it again past the stop after prepare, as the installer does.
