@@ -52,10 +52,14 @@ variable "app_domain" {
   type        = string
 }
 
-variable "internal_domain" {
-  description = "The master's internal name (INTERNAL_DOMAIN); empty: internal.<app_domain>, the core's default. Resolves on the clusters as app_domain does."
+variable "master_name" {
+  description = "The master's machine name (install.sh --machine-name): its internal entry point is https://<it>/api, the lake gates' check lakegate.<it> and the Trino coordinator trino.<it>, all on its 443 (ruling 71). One DNS label, as the core's machine names are. The clusters resolve the three to the master's private address."
   type        = string
-  default     = ""
+  default     = "qd-master"
+  validation {
+    condition     = can(regex("^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$", var.master_name))
+    error_message = "master_name is a machine name: lowercase letters, digits and hyphens, 1 to 63."
+  }
 }
 
 variable "lake_name" {

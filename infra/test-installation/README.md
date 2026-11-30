@@ -22,9 +22,10 @@ name); the Trino coordinator's port (8490, engine-trino's `TRINO_PORT`)
 from the worker; the worker's one port, 443 (Trino with TLS), from the
 master; the lake's one port, 443 (its gate and its admin adapter behind
 it), from the master and the worker; no PostgreSQL port. Out: 443 and 80
-to the internet, and the ports above to their groups. On the clusters cloud-init adds `app_domain`
-and the internal name (`internal.<app_domain>` unless set) to `/etc/hosts`
-as the master's private address; on the master and the worker it adds the
+to the internet, and the ports above to their groups. On the clusters cloud-init adds `app_domain`,
+the master's machine name (`master_name`, `qd-master` unless set: the
+installer's `--machine-name`), `lakegate.<master_name>` and
+`trino.<master_name>` to `/etc/hosts` as the master's private address; on the master and the worker it adds the
 lake's name (`lake_name`, `lake-1` unless set: the name the lake joins
 with) and `admin.<lake_name>` (its admin adapter, behind the same 443) as
 the lake's private address. The public record for the browser is the
@@ -46,6 +47,11 @@ AWS_PROFILE=orquestador terraform plan -out test.plan
 AWS_PROFILE=orquestador terraform apply test.plan
 terraform output ssh
 ```
+
+cloud-init writes `/etc/hosts` on the first boot only: after changing
+`app_domain`, `master_name` or `lake_name`, replace the machines
+(`terraform apply -replace='aws_instance.machine["lake"]'`, and the same
+for `trino-worker`), as test installations are reinstalled.
 
 Check: the plan adds only the three instances, their disks, groups and
 rules, and destroys nothing it did not make. After the apply, from each
