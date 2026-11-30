@@ -259,3 +259,24 @@ fn a_key_is_pkcs8_base64_that_parses_as_its_kind_and_is_kept() {
     assert_eq!(der("ed"), ed);
     assert_eq!(der("es"), es);
 }
+
+#[test]
+fn the_issuer_host_is_the_name_alone() {
+    for (url, host) in [
+        ("https://qd.example/api", "qd.example"),
+        ("https://QD.Example:8443/api/x?y#z", "qd.example"),
+        ("https://user@qd-master", "qd-master"),
+        ("http://10.0.0.5:80/api", "10.0.0.5"),
+    ] {
+        assert_eq!(issuer_host(url).unwrap(), host, "{url}");
+    }
+    for url in [
+        "qd.example/api",
+        "https:///api",
+        "https://[::1]/api",
+        "https://a b/",
+    ] {
+        let err = issuer_host(url).unwrap_err();
+        assert!(err.contains("has no host"), "{url}: {err}");
+    }
+}

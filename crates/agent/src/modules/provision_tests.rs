@@ -65,6 +65,7 @@ fn add_provides_secrets_database_and_clients_before_the_module_starts() {
             "QD_DB_NAME=bi",
             "QD_DB_CA_FILE=/opt/quality-data/bi/ca.crt",
             "QD_OIDC_ISSUER=https://qd.example/auth",
+            "QD_OIDC_HOST=qd.example",
             "QD_OIDC_PEOPLE_CLIENT_ID=bi",
             "QD_OIDC_MACHINE_CLIENT_ID=bi-machine",
         ]
