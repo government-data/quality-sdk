@@ -1,6 +1,8 @@
 //! The files a machine role gets (decision 0013, ruling 6): the module's
 //! `compose.yml` and every package file the role's services bind mount,
-//! each by its path in the package, its SHA-256 and its bytes in base64.
+//! each by its path in the package, its SHA-256, its bytes in base64 and
+//! whether it may run (`executable`, from its mode in the package, as the
+//! master's copy has it), so a role's machine writes it with the same mode.
 //! A source outside the package (absolute, `~`, a `${…}` variable such as
 //! the secrets' folder) is not a file of the role: a secret never travels.
 
@@ -19,17 +21,21 @@ pub struct RoleFile {
     pub path: String,
     pub sha256: String,
     pub content_base64: String,
+    /// Its mode in the package has an execute bit: the machine writes it
+    /// 0755, else 0644, as the master's copy is.
+    pub executable: bool,
     /// Its bytes' length (not sent).
     #[serde(skip)]
     pub size: usize,
 }
 
 impl RoleFile {
-    pub fn new(path: &str, bytes: &[u8]) -> Self {
+    pub fn new(path: &str, bytes: &[u8], executable: bool) -> Self {
         Self {
             path: path.into(),
             sha256: hex::encode(Sha256::digest(bytes)),
             content_base64: base64::engine::general_purpose::STANDARD.encode(bytes),
+            executable,
             size: bytes.len(),
         }
     }
@@ -41,6 +47,9 @@ pub trait Package {
     /// regular file under the directory at `path`, by their paths in the
     /// package.
     fn files_under(&self, path: &str) -> Result<Vec<(String, Vec<u8>)>, String>;
+    /// Whether the regular file at `path` (relative to the package) has an
+    /// execute bit in its mode.
+    fn executable(&self, path: &str) -> Result<bool, String>;
 }
 
 /// The package files one service's `volumes` bind mount: a source
@@ -89,22 +98,27 @@ fn in_package(source: &str) -> Result<Option<String>, String> {
     Ok(Some(segments.join("/")))
 }
 
-/// `compose.yml` and the files at `paths`, each once, sorted.
+/// `compose.yml` (not executable) and the files at `paths`, each once,
+/// sorted, each with its mode's execute bit.
 pub fn collect(
     compose: &str,
     paths: &[String],
     package: &dyn Package,
 ) -> Result<Vec<RoleFile>, String> {
     let mut files = BTreeMap::new();
-    files.insert("compose.yml".to_string(), compose.as_bytes().to_vec());
+    files.insert(
+        "compose.yml".to_string(),
+        (compose.as_bytes().to_vec(), false),
+    );
     for path in paths {
         for (path, bytes) in package.files_under(path)? {
-            files.insert(path, bytes);
+            let executable = package.executable(&path)?;
+            files.insert(path, (bytes, executable));
         }
     }
     Ok(files
         .iter()
-        .map(|(path, bytes)| RoleFile::new(path, bytes))
+        .map(|(path, (bytes, executable))| RoleFile::new(path, bytes, *executable))
         .collect())
 }
 
@@ -117,6 +131,14 @@ impl Package for Dir {
         let mut found = Vec::new();
         walk(&self.0, path, &mut found)?;
         Ok(found)
+    }
+
+    fn executable(&self, path: &str) -> Result<bool, String> {
+        use std::os::unix::fs::PermissionsExt;
+        let full = self.0.join(path);
+        let meta =
+            std::fs::symlink_metadata(&full).map_err(|e| format!("{}: {e}", full.display()))?;
+        Ok(meta.is_file() && meta.permissions().mode() & 0o111 != 0)
     }
 }
 
