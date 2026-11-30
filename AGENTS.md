@@ -120,13 +120,16 @@ cargo test -p <crate> --locked
 
 - **Every pull request targets `main`; never stack one on another's
   branch.** Squash-merging a stacked pull request lands it in its base
-  branch, not in `main`. In the organisation's repositories a person
-  merges by hand (`docs`, `superset`, `rustfs`, `trino`, `grafana`,
-  `.github`), so a stack there leaves `main` behind without anyone
+  branch, not in `main`, and leaves `main` behind without anyone
   noticing. If a change depends on another, open it once the other has
   landed, or rebase it onto `main` then.
-- `core` and `sdk` merge through the merge queue
-  (`gh pr merge --auto --squash`) once checks pass.
+- **Agents may merge their pull requests in every repository of the
+  organisation** (the user's ruling of 2026-11-30), only with
+  `gh pr merge --auto --squash`: GitHub merges once the required checks
+  pass (`core` and `sdk` through the merge queue; the others by a `main`
+  ruleset that requires their CI). Never merge with checks failing or
+  pending, never bypass a ruleset, never push to `main`.
+- Tags, releases, `qsdk publish` and `terraform apply` stay a person's.
 
 ## Documentation with the code
 
