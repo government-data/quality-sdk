@@ -45,10 +45,15 @@ pub const AGENT_KEYS: &[&str] = &[
 ];
 
 /// Whether the agent owns `key` in a module's `.env`: one of
-/// [`AGENT_KEYS`], or a provider's endpoint (`QD_CAP_*`, decision 0009,
-/// amended 2026-11-30), dropped when no longer written.
+/// [`AGENT_KEYS`], a provider's endpoint (`QD_CAP_*`, decision 0009,
+/// amended 2026-11-30), or the lake's values and stores (`QD_LAKE_NAME`,
+/// `QD_LAKE_GATE`, `QD_LAKE_WAREHOUSE`, `QD_LAKE_STORE_*`, decision 0019),
+/// dropped when no longer written.
 pub fn agent_key(key: &str) -> bool {
-    AGENT_KEYS.contains(&key) || key.starts_with(crate::modules::endpoints::PREFIX)
+    AGENT_KEYS.contains(&key)
+        || key.starts_with(crate::modules::endpoints::PREFIX)
+        || crate::modules::lake::LAKE_KEYS.contains(&key)
+        || key.starts_with(crate::modules::lake::STORE_PREFIX)
 }
 
 /// The host of the OIDC issuer's URL, for `QD_OIDC_HOST`: no scheme,

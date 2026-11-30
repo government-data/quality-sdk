@@ -2,6 +2,11 @@
 //! adapter, the PostgreSQL adapter, quality-data's `updater/v1` and the
 //! module's progress file.
 
+/// How often, and how many times, `module add` asks for the lake's values
+/// while no lake machine is approved: ten minutes in all.
+const LAKE_WAIT_EVERY: std::time::Duration = std::time::Duration::from_secs(20);
+const LAKE_WAIT_TIMES: u32 = 30;
+
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::PathBuf;
@@ -184,6 +189,28 @@ impl Provision for Provisioner {
     }
     fn disable_clients(&self, module: &str) -> Result<(), String> {
         self.api()?.disable_clients(module)
+    }
+    fn put_lake_stores(
+        &self,
+        module: &str,
+        stores: &std::collections::BTreeMap<String, super::lake::StoreKeys>,
+    ) -> Result<Vec<super::lake::StoreAnswer>, String> {
+        self.api()?.put_lake_stores(module, stores)
+    }
+    /// Asked every [`LAKE_WAIT_EVERY`], [`LAKE_WAIT_TIMES`] times at most,
+    /// while no lake machine is approved.
+    fn lake_values(&self) -> Result<Option<std::collections::BTreeMap<String, String>>, String> {
+        let api = self.api()?;
+        for i in 0..LAKE_WAIT_TIMES {
+            if let Some(values) = api.lake_values()? {
+                return Ok(Some(values));
+            }
+            if i == 0 {
+                tracing::info!("waiting for a lake machine to be approved");
+            }
+            std::thread::sleep(LAKE_WAIT_EVERY);
+        }
+        Ok(None)
     }
     fn audit_required(&self, event: &AuditEvent) -> Result<(), String> {
         self.api()?.audit(event)

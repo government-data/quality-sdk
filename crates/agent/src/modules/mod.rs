@@ -33,6 +33,7 @@ use crate::CORE;
 
 pub mod adapters;
 pub mod endpoints;
+pub mod lake;
 pub mod provision;
 pub mod provisioner;
 pub mod purge;
@@ -124,7 +125,8 @@ pub fn add(host: &dyn ModuleHost, module: &str) -> Result<Added, String> {
     let others = installed.modules.keys().filter(|m| *m != module);
     let manifests = manifests(host, others)?;
     let mut warnings = requirements(&manifest, &manifests)?;
-    if manifest.oidc.is_some() || manifest.permissions.is_some() {
+    let stores = manifest.stores().next().is_some();
+    if manifest.oidc.is_some() || manifest.permissions.is_some() || stores {
         provision::check_features(&manifest, &p.features()?)?;
     }
     if manifest.declares_events() {
@@ -315,6 +317,8 @@ fn tell(host: &dyn ModuleHost, warnings: &mut Warnings) {
 
 #[cfg(test)]
 mod fake_provision;
+#[cfg(test)]
+mod lake_tests;
 #[cfg(test)]
 mod provision_tests;
 #[cfg(test)]

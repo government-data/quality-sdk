@@ -30,6 +30,12 @@ pub(crate) struct FakeProvision {
     pub(crate) backup_fails: RefCell<bool>,
     /// What `GET /updater/v1/removal/{module}` answers.
     pub(crate) refusals: RefCell<Vec<crate::api::modules::RemovalRefusal>>,
+    /// What `GET /updater/v1/lake` answers (none: no lake approved yet).
+    pub(crate) lake: RefCell<Option<BTreeMap<String, String>>>,
+    /// Every body of `PUT …/lake-stores`, the keys exposed.
+    pub(crate) stores_sent: RefCell<Vec<BTreeMap<String, (String, String)>>>,
+    /// The lake fails this store.
+    pub(crate) store_fails: RefCell<Option<String>>,
     /// Saving this step's progress fails, as a crash right before it.
     pub(crate) crash_at: RefCell<Option<String>>,
     counter: RefCell<u32>,
@@ -162,6 +168,43 @@ impl Provision for FakeProvision {
     fn database_login(&self, role: &str, login: bool) -> Result<(), String> {
         self.note(format!("database_login {role} {login}"));
         Ok(())
+    }
+    fn put_lake_stores(
+        &self,
+        module: &str,
+        stores: &BTreeMap<String, super::lake::StoreKeys>,
+    ) -> Result<Vec<super::lake::StoreAnswer>, String> {
+        let exposed = stores
+            .iter()
+            .map(|(n, k)| {
+                let keys = (
+                    k.access_key.expose().to_string(),
+                    k.secret_key.expose().to_string(),
+                );
+                (n.clone(), keys)
+            })
+            .collect();
+        self.stores_sent.borrow_mut().push(exposed);
+        self.note(format!("put_lake_stores {module}"));
+        let fails = self.store_fails.borrow().clone();
+        Ok(stores
+            .keys()
+            .map(|n| super::lake::StoreAnswer {
+                name: n.clone(),
+                bucket: module_manifest::store_bucket(module, n),
+                state: if fails.as_deref() == Some(n) {
+                    "failed"
+                } else {
+                    "made"
+                }
+                .into(),
+                detail: None,
+            })
+            .collect())
+    }
+    fn lake_values(&self) -> Result<Option<BTreeMap<String, String>>, String> {
+        self.note("lake_values".into());
+        Ok(self.lake.borrow().clone())
     }
     fn put_clients(&self, module: &str, clients: &Clients) -> Result<ClientsAnswer, String> {
         if *self.core_down.borrow() {
