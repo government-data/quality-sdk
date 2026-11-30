@@ -79,7 +79,12 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Args, ExitCode> {
                 return Err(ExitCode::SUCCESS);
             }
             other if a.command.is_none() => a.command = Some(other.to_string()),
-            other if matches!(a.command.as_deref(), Some("module" | "code")) => {
+            other
+                if matches!(
+                    a.command.as_deref(),
+                    Some("module" | "code" | "credentials")
+                ) =>
+            {
                 a.rest.push(other.to_string())
             }
             other => return Err(usage(&format!("unexpected argument {other:?}"))),
@@ -114,6 +119,7 @@ fn main() -> ExitCode {
         Some("module") => module(paths, &a.rest),
         Some("status") => status(paths),
         Some("code") => code(&a.rest),
+        Some("credentials") => credentials(paths, &a.rest),
         Some(other) => usage(&format!("unknown command {other:?}")),
         None => usage("a command is needed"),
     }
@@ -137,6 +143,27 @@ fn code(rest: &[String]) -> ExitCode {
         Err(err) => {
             eprintln!("error: {err}");
             ExitCode::from(2)
+        }
+    }
+}
+
+/// `credentials sync`: each module's copy of the machine certificate and
+/// its secret files' owner, now (decision 0013, ruling C1). The service
+/// may run: each file is renamed into place whole.
+fn credentials(paths: &Paths, rest: &[String]) -> ExitCode {
+    if !matches!(rest, [action] if action == "sync") {
+        return usage("credentials needs sync");
+    }
+    match agent::credentials::sync(paths) {
+        Ok(lines) => {
+            for l in lines {
+                println!("{l}");
+            }
+            ExitCode::SUCCESS
+        }
+        Err(err) => {
+            eprintln!("error: {err}");
+            ExitCode::FAILURE
         }
     }
 }
@@ -288,6 +315,7 @@ fn run(paths: &Paths, every: Duration, once: bool) -> ExitCode {
         agent::service::supply_registry(&supply, &registry, chrono::Utc::now());
         agent::service::flush_audit(paths);
         agent::service::disable_left_clients(paths);
+        agent::service::sync_machine_files(paths);
     };
     agent::service::run_with(&host, &paths.state_file(), every, rounds, &mut before);
     ExitCode::SUCCESS

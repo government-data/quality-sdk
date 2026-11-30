@@ -10,6 +10,7 @@ use super::provision::{Progress, Provision};
 use crate::api::modules::{AuditEvent, Clients, ClientsAnswer, Outbox};
 use crate::api::UpdaterApi;
 use crate::host::{Api, Features};
+use crate::machine_copies::MachineCopies;
 use crate::module_secrets::{ModuleSecrets, Secret};
 use crate::paths::Paths;
 use crate::postgres::Postgres;
@@ -59,6 +60,12 @@ impl Provisioner {
 }
 
 impl Provisioner {
+    /// The core's machine directory (`QD_MACHINE_DIR` of its `.env`): the
+    /// source of every module's copy.
+    pub fn machine_source(&self) -> Result<PathBuf, String> {
+        self.core_env("QD_MACHINE_DIR").map(PathBuf::from)
+    }
+
     /// The last non-empty `key` of the core's `.env`.
     fn core_env(&self, key: &str) -> Result<String, String> {
         let env = self.paths.install_dir().join("quality-data/.env");
@@ -152,14 +159,19 @@ impl Provision for Provisioner {
         self.core_env("POSTGRES_SERVER_NAME")
     }
     /// From the core's `.env`, which the installer wrote: its
-    /// `INTERNAL_DOMAIN` (the master's machine name) and `QD_MACHINE_DIR`.
+    /// `INTERNAL_DOMAIN` (the master's machine name).
     fn core_values(&self) -> Result<Vec<(&'static str, String)>, String> {
         let name = self.core_env("INTERNAL_DOMAIN")?;
         Ok(vec![
             ("QD_CORE_NAME", name.clone()),
             ("QD_CORE_URL", format!("https://{name}/api")),
-            ("QD_MACHINE_DIR", self.core_env("QD_MACHINE_DIR")?),
         ])
+    }
+    /// From the core's `QD_MACHINE_DIR` into the module's `machine/`.
+    fn machine_files(&self, module: &str, uid: u32) -> Result<PathBuf, String> {
+        let copies = MachineCopies::new(&self.paths);
+        copies.copy(&self.machine_source()?, module, uid)?;
+        Ok(copies.dir(module))
     }
     fn create_database(&self, role: &str, password: &Secret, dbs: &[String]) -> Result<(), String> {
         self.postgres.create_module(role, password, dbs)
@@ -266,11 +278,11 @@ mod tests {
             [
                 ("QD_CORE_NAME", "qd-master".to_string()),
                 ("QD_CORE_URL", "https://qd-master/api".to_string()),
-                (
-                    "QD_MACHINE_DIR",
-                    "/opt/quality-data/quality-data/machine".to_string()
-                ),
             ]
+        );
+        assert_eq!(
+            p.machine_source().unwrap(),
+            PathBuf::from("/opt/quality-data/quality-data/machine")
         );
         std::fs::write(&env, "POSTGRES_SERVER_NAME=\n").unwrap();
         assert!(p

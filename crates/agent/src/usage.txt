@@ -52,6 +52,12 @@ commands:
             role, volumes and folder. Asks for the module's name unless
             --confirm gives it. A purge that stopped resumes. Refused while
             the service runs
+  credentials sync
+            copy the master's machine certificate (ca.crt, machine.pem)
+            into each provisioned module's machine/ folder again, owned by
+            the module's secrets.uid, and give its secret files to that
+            uid (0400) again. The service copies a renewed certificate by
+            itself before each round; it may run meanwhile
   update    ask for an update now, for a person on the server (decision
             0007): the request goes through quality-data, as the web's
             Update now; the running service starts it at its next round,

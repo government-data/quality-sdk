@@ -58,7 +58,7 @@ fn add_provides_secrets_database_and_clients_before_the_module_starts() {
             "QD_SECRETS_DIR=/opt/quality-data/bi/secrets",
             "QD_CORE_NAME=qd-master",
             "QD_CORE_URL=https://qd-master/api",
-            "QD_MACHINE_DIR=/opt/quality-data/quality-data/machine",
+            "QD_MACHINE_DIR=/opt/quality-data/bi/machine",
             "QD_DB_HOST=app.qs-test.internal",
             "QD_DB_PORT=5432",
             "QD_DB_USER=bi",
@@ -69,6 +69,8 @@ fn add_provides_secrets_database_and_clients_before_the_module_starts() {
             "QD_OIDC_MACHINE_CLIENT_ID=bi-machine",
         ]
     );
+    // Its copy of the machine's certificate belongs to secrets.uid.
+    assert_eq!(*p.machine.borrow(), [("bi".to_string(), 1000)]);
     // No secret in .env.
     assert!(!env
         .iter()
@@ -269,9 +271,11 @@ fn a_module_with_secrets_only_needs_no_core_feature() {
             "QD_SECRETS_DIR=/opt/quality-data/cache/secrets",
             "QD_CORE_NAME=qd-master",
             "QD_CORE_URL=https://qd-master/api",
-            "QD_MACHINE_DIR=/opt/quality-data/quality-data/machine",
+            "QD_MACHINE_DIR=/opt/quality-data/cache/machine",
         ]
     );
+    // Its copy of the machine's certificate, owned by its uid (0: none set).
+    assert_eq!(*f.provision.machine.borrow(), [("cache".to_string(), 0)]);
 }
 
 #[test]
