@@ -11,28 +11,40 @@ impl DockerCompose {
     }
 
     /// `module` up, its containers recreated, waiting for its healthchecks
-    /// (decision 0005).
+    /// (decision 0005): only its services that run on the master
+    /// ([`super::OnMaster`]), and not at all when every one belongs to a
+    /// role.
     pub fn up_one(&self, module: &str) -> Result<(), String> {
+        let on_master = self.on_master(module)?;
+        if on_master == super::OnMaster::Only(Vec::new()) {
+            tracing::info!(%module, "every service belongs to a machine role: none starts here");
+            return Ok(());
+        }
         let wait = self.wait_secs.to_string();
-        self.run(
-            module,
-            &[
-                "up",
-                "--detach",
-                "--no-build",
-                "--remove-orphans",
-                "--force-recreate",
-                "--wait",
-                "--wait-timeout",
-                &wait,
-            ],
-        )
-        .map(|_| ())
-        .map_err(|e| format!("{module}: {e}"))
+        let mut args = vec![
+            "up",
+            "--detach",
+            "--no-build",
+            "--remove-orphans",
+            "--force-recreate",
+            "--wait",
+            "--wait-timeout",
+            &wait,
+        ];
+        if let super::OnMaster::Only(services) = &on_master {
+            args.extend(services.iter().map(String::as_str));
+        }
+        self.run(module, &args)
+            .map(|_| ())
+            .map_err(|e| format!("{module}: {e}"))
     }
 
-    /// `module` down, its volumes kept.
+    /// `module` down, its volumes kept (nothing to do when none of its
+    /// services runs here).
     pub fn down_one(&self, module: &str) -> Result<(), String> {
+        if self.none_here(module) {
+            return Ok(());
+        }
         self.run(module, &["down", "--remove-orphans"])
             .map(|_| ())
             .map_err(|e| format!("{module}: {e}"))

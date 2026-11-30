@@ -41,7 +41,7 @@ impl crate::host::Compose for DockerCompose {
     fn start(&self) -> Result<(), String> {
         let r = self.record_or_error()?;
         for module in r.stopping.iter().rev() {
-            if self.install.join(module).join("current").exists() {
+            if self.install.join(module).join("current").exists() && !self.none_here(module) {
                 self.run(module, &["down", "--remove-orphans"])?;
             }
         }
@@ -57,7 +57,7 @@ impl crate::host::Compose for DockerCompose {
         let Some(r) = self.read_record()? else {
             return Ok(());
         };
-        for module in r.now.order.iter().rev() {
+        for module in r.now.order.iter().rev().filter(|m| !self.none_here(m)) {
             self.run(module, &["stop"])
                 .map_err(|e| format!("{module}: {e}"))?;
         }

@@ -25,10 +25,12 @@ use updater::state::Modules;
 use crate::command::{Cmd, Runner};
 
 mod health;
+mod master;
 mod one;
 mod record;
 mod run;
 
+pub use master::OnMaster;
 pub use record::{Put, Record};
 
 /// The Docker Compose adapter.
