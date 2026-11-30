@@ -186,10 +186,11 @@ fn a_manifest_with_these_keys_needs_the_agent_that_reads_them() {
         assert_eq!(Manifest::parse(text).unwrap().agent_needed(), None);
     }
     // Its `topology` needs the agent that tells the core its roles
-    // (decision 0013), and nothing older.
+    // (decision 0013), and its critical volume of a role's service the one
+    // that has it dumped on the role's machines (decision 0020).
     let lake = Manifest::parse(include_str!("fixtures/lake-rustfs.yaml")).unwrap();
     assert_eq!(
         lake.agent_needed().unwrap().to_string(),
-        module_manifest::ROLES_AGENT
+        module_manifest::ROLE_BACKUP_AGENT
     );
 }

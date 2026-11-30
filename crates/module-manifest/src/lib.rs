@@ -154,6 +154,12 @@ pub const EVERY_MACHINE_AGENT: &str = "0.22.0";
 /// the key.
 pub const INTERNAL_HOSTS_AGENT: &str = "0.22.0";
 
+/// The first agent version that has a critical volume of a role's service
+/// dumped on the role's own machines, through the core (decision 0020):
+/// an older one copies it on the master, where the service does not run,
+/// and the update's backup fails.
+pub const ROLE_BACKUP_AGENT: &str = "0.24.0";
+
 /// The first agent version that reads `route.via` and writes a route to a
 /// role machine's gate (decision 0009, amendment of 2026-11-30): an older
 /// agent refuses the key.

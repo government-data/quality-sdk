@@ -60,6 +60,15 @@ pub trait Database {
     /// volumes in `dump` (those with no replica, decision 0012).
     fn back_up(&self, dump: &[Replica]) -> Result<PathBuf, String>;
     fn restore(&self, backup: &Path) -> Result<(), String>;
+    /// List the role's machines' dumps in the backup `id`'s `modules.json`
+    /// (decision 0020); a restore leaves them to the machine.
+    fn list_role_pieces(
+        &self,
+        _id: &str,
+        _pieces: &[crate::role_backups::RolePiece],
+    ) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 /// The package files under `/opt/quality-data` and `/var/lib/quality-data`.
@@ -99,6 +108,25 @@ pub trait Api {
     /// `GET /updater/v1/modules/{module}/replica`: what the core says of
     /// the replica of the installed module's data.
     fn replica(&self, module: &str) -> Result<ReplicaState, String>;
+    /// `POST /updater/v1/modules/{module}/role-backups`: the role's
+    /// machines dump `volumes` under the master's backup `id` (decision
+    /// 0020). An API without the call refuses.
+    fn request_role_backup(
+        &self,
+        _module: &str,
+        _id: &str,
+        _volumes: &[crate::role_backups::RoleVolume],
+    ) -> Result<(), String> {
+        Err("this API does not back up a role's volume".into())
+    }
+    /// `GET /updater/v1/modules/{module}/role-backups/{id}`.
+    fn role_backup(
+        &self,
+        _module: &str,
+        _id: &str,
+    ) -> Result<crate::role_backups::RoleBackupAnswer, String> {
+        Err("this API does not back up a role's volume".into())
+    }
 }
 
 /// The time: the system's, or a fake one in tests.

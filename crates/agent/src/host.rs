@@ -225,11 +225,16 @@ impl Host for AgentHost {
     fn back_up(&self, dump: &[Replica]) -> Result<PathBuf, String> {
         self.adapters.database.back_up(dump)
     }
-    /// Not asked yet: a role's volume is still copied on the master, which
-    /// fails while its service runs on the role's machine (decision 0020,
-    /// step 5 asks the core).
-    fn role_backup(&self, _id: &str, _dump: &[Replica]) -> Result<RoleBackup, String> {
-        Ok(RoleBackup::NotNeeded)
+    /// The core asked for every role's volume (decision 0020); once all
+    /// are checked, the backup's list names each machine's dump.
+    fn role_backup(&self, id: &str, dump: &[Replica]) -> Result<RoleBackup, String> {
+        let a = &self.adapters;
+        let (state, pieces) =
+            crate::role_backups::ask(a.compose.as_ref(), a.api.as_ref(), id, dump)?;
+        if state == RoleBackup::Checked {
+            a.database.list_role_pieces(id, &pieces)?;
+        }
+        Ok(state)
     }
     fn save_package(&self, module: &str, version: &str) -> Result<(PathBuf, Vec<String>), String> {
         self.adapters.packages.save(module, version)

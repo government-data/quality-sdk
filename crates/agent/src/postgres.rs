@@ -219,6 +219,15 @@ impl crate::host::Database for Postgres {
         Ok(dir)
     }
 
+    /// The machines' dumps of a role's volume, listed in the backup `id`.
+    fn list_role_pieces(
+        &self,
+        id: &str,
+        pieces: &[crate::role_backups::RolePiece],
+    ) -> Result<(), String> {
+        self.data.list_role_pieces(&self.backups.join(id), pieces)
+    }
+
     /// The database's service brought up alone (the host stopped every
     /// module), then each database restored in one transaction, then the
     /// modules' data.

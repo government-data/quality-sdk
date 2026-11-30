@@ -359,3 +359,50 @@ fn a_critical_generated_secret_is_a_key_restored_with_mode_0400() {
     assert_eq!(mode(&module.join("secrets/a.key")), 0o600);
     std::fs::remove_dir_all(r).unwrap();
 }
+
+#[test]
+fn a_role_s_volume_is_never_copied_here_and_its_machines_dumps_are_listed() {
+    use updater::engine::{Replica, ReplicaState};
+    let r = root("role");
+    let dir = backup_dir(&r);
+    let (data, cp) = installed(&r, archive());
+    let manifest = format!(
+        "{}topology:\n  roles:\n    - {{ name: lake, services: [api], strategy: all }}\n",
+        MANIFEST.replace(
+            "path: /var/lib/dolt }",
+            "path: /var/lib/dolt, backup: replica }"
+        )
+    );
+    let file = r.join("opt/quality-data/quality-data/current/module.yaml");
+    std::fs::write(file, manifest).unwrap();
+    let dump = [Replica {
+        module: "quality-data".into(),
+        volume: "catalog".into(),
+        state: ReplicaState::NoReplica,
+    }];
+    // The key only: the role's machine dumps the volume.
+    assert_eq!(
+        data.back_up_into(&dir, &["quality".into()], &dump).unwrap(),
+        1
+    );
+    assert!(cp.ran.borrow().is_empty(), "no cp on the master");
+    let piece = crate::role_backups::RolePiece {
+        module: "quality-data".into(),
+        machine: "lake-1".into(),
+        id: "20261121T120000000Z".into(),
+        volume: "catalog".into(),
+        bytes: 4096,
+        sha256: "a".repeat(64),
+    };
+    data.list_role_pieces(&dir, std::slice::from_ref(&piece))
+        .unwrap();
+    data.list_role_pieces(&dir, std::slice::from_ref(&piece))
+        .unwrap();
+    let list: Vec<Piece> = serde_json::from_slice(&std::fs::read(dir.join(LIST)).unwrap()).unwrap();
+    assert_eq!(list.len(), 2, "listed once: {list:?}");
+    assert_eq!(list[1], Piece::Role(piece));
+    // A restore leaves it to the machine.
+    data.restore(&dir).unwrap();
+    assert!(cp.ran.borrow().iter().all(|c| !c.line().contains(" cp - ")));
+    std::fs::remove_dir_all(r).unwrap();
+}
