@@ -11,12 +11,18 @@ variable "project" {
 }
 
 variable "ssh_cidr" {
-  description = "The only address allowed in, on SSH (22) to each machine and HTTPS (443) to the master: the person's, as a /32 (in an ignored terraform.tfvars)."
+  description = "The only address allowed in on SSH (22) to each machine, and on HTTPS (443) to the master unless web_open_to_internet: the person's, as a /32 (in an ignored terraform.tfvars)."
   type        = string
   validation {
     condition     = can(cidrhost(var.ssh_cidr, 0)) && !startswith(var.ssh_cidr, "0.0.0.0/")
     error_message = "ssh_cidr must be a CIDR block of the person's address, never 0.0.0.0/0."
   }
+}
+
+variable "web_open_to_internet" {
+  description = "Open the master's web entry point (443) to the whole internet (0.0.0.0/0), so testers use the pilot from any address; SSH stays on ssh_cidr. False keeps 443 on ssh_cidr only."
+  type        = bool
+  default     = false
 }
 
 variable "ssh_public_key" {
