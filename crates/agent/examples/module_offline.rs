@@ -124,12 +124,13 @@ impl ModuleHost for Offline {
         let mut modules = Vec::new();
         for (name, m) in &installed.modules {
             let manifest = self.manifest(name)?;
-            modules.push(InstalledModule::new(
-                name,
-                &m.version,
-                manifest.as_ref(),
-                &features,
-            ));
+            let mut told = InstalledModule::new(name, &m.version, manifest.as_ref(), &features);
+            // Its machine roles and events, as the agent tells them.
+            if let Some(manifest) = &manifest {
+                told.roles = Compose::roles(&self.compose, name, manifest);
+                told.events = Compose::events(&self.compose, name, manifest);
+            }
+            modules.push(told);
         }
         match &self.api {
             Some(api) => api.put_modules(&modules),
