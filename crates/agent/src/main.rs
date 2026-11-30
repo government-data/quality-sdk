@@ -110,8 +110,23 @@ fn main() -> ExitCode {
         Some("update") => update(paths, a.wait),
         Some("renew") => renew(paths, a.force),
         Some("module") => module(paths, &a.rest),
+        Some("status") => status(paths),
         Some(other) => usage(&format!("unknown command {other:?}")),
         None => usage("a command is needed"),
+    }
+}
+
+/// What is installed and what the engine is doing, from the local files.
+fn status(paths: &Paths) -> ExitCode {
+    match agent::status::report(paths) {
+        Ok(text) => {
+            print!("{text}");
+            ExitCode::SUCCESS
+        }
+        Err(err) => {
+            eprintln!("error: {err}");
+            ExitCode::FAILURE
+        }
     }
 }
 

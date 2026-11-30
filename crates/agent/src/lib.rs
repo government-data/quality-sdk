@@ -36,4 +36,5 @@ pub mod role_files;
 pub mod role_secrets;
 pub mod routes;
 pub mod service;
+pub mod status;
 pub mod update;
