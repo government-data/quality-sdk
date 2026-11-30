@@ -86,6 +86,44 @@ fn each_image_is_a_variable_of_its_module_s_env_and_the_rest_stays() {
 }
 
 #[test]
+fn every_module_s_env_gets_the_group_of_docker_s_socket() {
+    use std::os::unix::fs::MetadataExt;
+    let r = root("docker-gid");
+    let c = compose(&r, Fake::default());
+    let env = r.join("opt/quality-data/quality-data/.env");
+    std::fs::create_dir_all(env.parent().unwrap()).unwrap();
+    std::fs::write(&env, "HTTP_PORT=8080\nQD_DOCKER_GID=1\n").unwrap();
+    // No socket: the line the .env has stays, none is added elsewhere.
+    c.put_version("1.4.0", &modules("1.4.0", 'a'), &[]).unwrap();
+    let text = std::fs::read_to_string(&env).unwrap();
+    assert!(
+        text.starts_with("HTTP_PORT=8080\nQD_DOCKER_GID=1\nIMAGE_API="),
+        "{text}"
+    );
+    let lake = r.join("opt/quality-data/lake-rustfs/.env");
+    assert!(!std::fs::read_to_string(&lake)
+        .unwrap()
+        .contains("QD_DOCKER_GID"));
+    // A socket: its group, in every module, once, before the images.
+    let socket = r.join("var/run/docker.sock");
+    std::fs::create_dir_all(socket.parent().unwrap()).unwrap();
+    std::fs::write(&socket, "").unwrap();
+    let gid = std::fs::metadata(&socket).unwrap().gid();
+    c.put_version("1.4.0", &modules("1.4.0", 'a'), &[]).unwrap();
+    c.put_version("1.4.0", &modules("1.4.0", 'a'), &[]).unwrap();
+    let text = std::fs::read_to_string(&env).unwrap();
+    let want = format!("HTTP_PORT=8080\nQD_DOCKER_GID={gid}\nIMAGE_API=");
+    assert!(text.starts_with(&want), "{text}");
+    assert_eq!(text.matches("QD_DOCKER_GID").count(), 1, "{text}");
+    let lake = std::fs::read_to_string(&lake).unwrap();
+    assert!(
+        lake.starts_with(&format!("QD_DOCKER_GID={gid}\nIMAGE_ADMIN_API=")),
+        "{lake}"
+    );
+    std::fs::remove_dir_all(r).unwrap();
+}
+
+#[test]
 fn the_record_keeps_the_order_and_going_back_takes_the_previous_order() {
     let r = root("record");
     let c = compose(&r, Fake::default());

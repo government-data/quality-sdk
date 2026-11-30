@@ -14,6 +14,7 @@ pub struct Paths {
     config: PathBuf,
     install: PathBuf,
     data: PathBuf,
+    docker_socket: PathBuf,
 }
 
 impl Default for Paths {
@@ -34,6 +35,7 @@ impl Paths {
             config: root.join("etc/quality-data"),
             install: root.join("opt/quality-data"),
             data: root.join("var/lib/quality-data"),
+            docker_socket: root.join("var/run/docker.sock"),
         }
     }
 
@@ -83,6 +85,12 @@ impl Paths {
     /// The index's public key, pinned at enrolment.
     pub fn index_key(&self) -> PathBuf {
         self.config.join("index-key.pem")
+    }
+
+    /// Docker's socket, `/var/run/docker.sock`: the group owning it is
+    /// written in every module's `.env` as `QD_DOCKER_GID` (decision 0019).
+    pub fn docker_socket(&self) -> &Path {
+        &self.docker_socket
     }
 
     /// `/opt/quality-data`: the installed package's files.
@@ -188,5 +196,6 @@ mod tests {
             Path::new("/tmp/x/etc/quality-data/index-key.pem")
         );
         assert_eq!(p.data_dir(), Path::new("/tmp/x/var/lib/quality-data"));
+        assert_eq!(p.docker_socket(), Path::new("/tmp/x/var/run/docker.sock"));
     }
 }
