@@ -18,6 +18,9 @@
 //! Its machine roles (`topology`, decision 0013): the services each role
 //! runs on a joined machine and how those machines are updated.
 //!
+//! Its stores in the lake, the services every machine runs and its hosts
+//! of the internal domain (decision 0019).
+//!
 //! Its events (`provides.events`, `consumes.events`, decision 0017): the
 //! topics it publishes with their schema files, and the topics it reads.
 //!
@@ -29,11 +32,13 @@ mod data;
 mod endpoint;
 mod error;
 mod events;
+mod internal_hosts;
 mod model;
 mod oidc;
 mod permissions;
 mod route;
 mod secrets;
+mod stores;
 mod topology;
 mod validate;
 
@@ -43,6 +48,7 @@ pub use error::ManifestError;
 pub use events::{
     ConsumedEvent, Consumes, ProvidedEvent, CORE_TOPIC_PREFIX, MAX_EVENTS, MAX_TOPIC_LEN,
 };
+pub use internal_hosts::{InternalHost, MAX_INTERNAL_HOSTS};
 pub use model::{
     Backup, Check, ConsumerHold, Data, Database, Drain, Health, Key, Manifest, ProvidedCapability,
     ProviderHold, Provides, Removal, RequiredCapability, Requires, Volume, CHECK_TIMEOUT_SECS,
@@ -58,8 +64,12 @@ pub use secrets::{
     database_prefix, GeneratedSecret, SecretContent, SecretKind, Secrets, DATABASE_PASSWORD,
     ISSUED_SECRETS, MAX_CREATED_DATABASES, OIDC_MACHINE_SECRET, OIDC_PEOPLE_SECRET, SECRET_BYTES,
 };
+pub use stores::{
+    store_bucket, store_secrets, MAX_STORES, MAX_STORE_NAME, STORES_CAPABILITY,
+    STORE_BUCKET_PREFIX, STORE_SECRET_PREFIX,
+};
 pub use topology::{
-    Role, RoleSecret, SharedSecret, Strategy, Topology, MAX_ROLES, MAX_ROLE_SECRETS,
+    EveryMachine, Role, RoleSecret, SharedSecret, Strategy, Topology, MAX_ROLES, MAX_ROLE_SECRETS,
     MAX_ROLE_SERVICES, RESERVED_ROLES,
 };
 pub use validate::RESERVED_MODULE_NAMES;
@@ -128,3 +138,17 @@ pub const ROLE_UID_AGENT: &str = "0.21.0";
 /// 2026-11-30): an older one writes none, so a consumer's compose would
 /// miss its provider's address.
 pub const ENDPOINT_AGENT: &str = "0.21.3";
+
+/// The first agent version that issues a module's lake store keys, sends
+/// them to the core and writes `QD_LAKE_GATE` and `QD_LAKE_STORE_*`
+/// (decision 0019 point 4): an older agent refuses `stores`.
+pub const STORES_AGENT: &str = "0.22.0";
+
+/// The first agent version that tells the core `topology.every_machine`
+/// (decision 0019 point 5): an older agent refuses the key.
+pub const EVERY_MACHINE_AGENT: &str = "0.22.0";
+
+/// The first agent version that writes `internal_hosts` as TCP routers in
+/// the module's route file (decision 0019 point 6): an older agent refuses
+/// the key.
+pub const INTERNAL_HOSTS_AGENT: &str = "0.22.0";

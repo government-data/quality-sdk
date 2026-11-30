@@ -112,6 +112,8 @@ impl Manifest {
             .map(|c| c.name.as_str())
             .collect();
         crate::topology::validate(self.topology.as_ref(), &required)?;
+        crate::stores::validate(&self.name, &self.requires.capabilities)?;
+        crate::internal_hosts::validate(&self.internal_hosts)?;
         crate::events::validate(&self.name, &self.provides.events, &self.consumes.events)?;
         crate::secrets::validate_secrets(&self.secrets)?;
         crate::secrets::validate_created(&self.name, &self.data.databases)?;

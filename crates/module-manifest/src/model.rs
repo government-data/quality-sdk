@@ -7,6 +7,7 @@ use serde::Deserialize;
 
 pub use crate::data::{Backup, Data, Database, Key, Volume};
 use crate::events::{Consumes, ProvidedEvent};
+use crate::internal_hosts::InternalHost;
 use crate::oidc::Oidc;
 use crate::permissions::Permissions;
 use crate::route::{Auth, Menu, Route};
@@ -69,6 +70,10 @@ pub struct Manifest {
     /// The events it reads (decision 0017).
     #[serde(default)]
     pub consumes: Consumes,
+    /// Hosts of the internal domain passed through to its services
+    /// (decision 0019 point 6).
+    #[serde(default)]
+    pub internal_hosts: Vec<InternalHost>,
     // Sections later steps of decision 0002 define: accepted, not read yet.
     #[serde(default)]
     images: Option<IgnoredAny>,
@@ -138,6 +143,9 @@ pub struct RequiredCapability {
     pub optional: bool,
     #[serde(default)]
     pub hold: Option<ConsumerHold>,
+    /// Its stores, on the `lake` requirement only (decision 0019 point 4).
+    #[serde(default)]
+    pub stores: Vec<String>,
 }
 
 /// Where the core asks a consumer to hold the jobs that use the capability.
@@ -235,8 +243,11 @@ impl Manifest {
     /// (ruling C1);
     /// [`crate::REMOVAL_AGENT`]
     /// for `removal` (decision 0015); [`crate::ENDPOINT_AGENT`] for a
-    /// provided capability's `endpoint` (decision 0009); none for a manifest that uses none of
-    /// them.
+    /// provided capability's `endpoint` (decision 0009);
+    /// [`crate::STORES_AGENT`] for a requirement's `stores`,
+    /// [`crate::EVERY_MACHINE_AGENT`] for `topology.every_machine` and
+    /// [`crate::INTERNAL_HOSTS_AGENT`] for `internal_hosts` (decision
+    /// 0019); none for a manifest that uses none of them.
     pub fn agent_needed(&self) -> Option<semver::Version> {
         let module_add = self.oidc.is_some()
             || self.permissions.is_some()
@@ -269,8 +280,29 @@ impl Manifest {
                 .is_some()
                 .then(|| version(crate::REMOVAL_AGENT)),
             endpoint.then(|| version(crate::ENDPOINT_AGENT)),
+            self.stores()
+                .next()
+                .is_some()
+                .then(|| version(crate::STORES_AGENT)),
+            self.every_machine()
+                .is_some()
+                .then(|| version(crate::EVERY_MACHINE_AGENT)),
+            (!self.internal_hosts.is_empty()).then(|| version(crate::INTERNAL_HOSTS_AGENT)),
         ];
         needed.into_iter().flatten().max()
+    }
+
+    /// The stores it asks of the lake (decision 0019 point 4).
+    pub fn stores(&self) -> impl Iterator<Item = &String> {
+        self.requires.capabilities.iter().flat_map(|c| &c.stores)
+    }
+
+    /// The services every approved machine runs, whatever its role
+    /// (decision 0019 point 5).
+    pub fn every_machine(&self) -> Option<&crate::topology::EveryMachine> {
+        self.topology
+            .as_ref()
+            .and_then(|t| t.every_machine.as_ref())
     }
 
     /// The audiences its machine client declares (`oidc.machine.audiences`).
