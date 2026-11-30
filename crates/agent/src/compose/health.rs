@@ -8,6 +8,10 @@
 //! - each service `health.services` names has a container;
 //! - each of `health.checks` succeeds: `exec -T <service> <command>`, ended
 //!   by `timeout` after its `timeout_secs`.
+//!
+//! Only the services that run on the master count ([`super::OnMaster`]): a
+//! module whose every service belongs to a machine role is healthy here,
+//! and `health` entries naming a role's service are its machines' concern.
 
 use module_manifest::Health;
 use serde::Deserialize;
@@ -55,7 +59,18 @@ const KILL_AFTER: &str = "--kill-after=5";
 impl DockerCompose {
     /// What is wrong with `module`: empty when it is healthy.
     pub(super) fn sick(&self, module: &str) -> Result<Vec<String>, String> {
-        let all = containers(&self.run(module, &["ps", "--all", "--format", "json"])?)?;
+        let on_master = match self.on_master(module) {
+            Ok(on_master) => on_master,
+            Err(e) => return Ok(vec![e]),
+        };
+        if on_master == super::OnMaster::Only(Vec::new()) {
+            return Ok(Vec::new());
+        }
+        let all: Vec<Container> =
+            containers(&self.run(module, &["ps", "--all", "--format", "json"])?)?
+                .into_iter()
+                .filter(|c| on_master.runs(&c.service))
+                .collect();
         let mut sick = Vec::new();
         let manifest = crate::manifests::read(&self.install, module);
         let oneshot = match &manifest {
@@ -76,21 +91,27 @@ impl DockerCompose {
             }
         }
         match manifest {
-            Ok(Some(m)) => sick.extend(self.manifest_sick(module, &m.health, &all)),
+            Ok(Some(m)) => sick.extend(self.manifest_sick(module, &m.health, &all, &on_master)),
             Ok(None) => {}
             Err(e) => sick.push(e),
         }
         Ok(sick)
     }
 
-    fn manifest_sick(&self, module: &str, health: &Health, all: &[Container]) -> Vec<String> {
+    fn manifest_sick(
+        &self,
+        module: &str,
+        health: &Health,
+        all: &[Container],
+        on_master: &super::OnMaster,
+    ) -> Vec<String> {
         let mut sick = Vec::new();
-        for s in &health.services {
+        for s in health.services.iter().filter(|s| on_master.runs(s)) {
             if !all.iter().any(|c| &c.service == s) {
                 sick.push(format!("{module}/{s} has no container"));
             }
         }
-        for check in &health.checks {
+        for check in health.checks.iter().filter(|c| on_master.runs(&c.service)) {
             let mut args = vec!["exec", "-T", check.service.as_str()];
             args.extend(check.command.iter().map(String::as_str));
             let run = self.compose(module, &args).and_then(|cmd| {
