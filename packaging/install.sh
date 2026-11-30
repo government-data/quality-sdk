@@ -54,8 +54,15 @@
 #    or, without them, a self-signed one; `acme` is Let's Encrypt by
 #    HTTP-01 (public DNS for --domain, port 80 open), and needs
 #    --acme-email, its contact. A run with other values changes only those
-#    lines of an existing .env; on an installed server Traefik is then
-#    recreated.
+#    lines of an existing .env. QD_CORE_ADDRESS is this server's address
+#    on the network the joined machines reach it by (--address, IPv4 or
+#    IPv6); without --address an existing .env's is kept, and with none
+#    it is the source address of this server's default route (`ip -4
+#    route get`), printed; with no such route it is refused. On an
+#    installed server, a changed .env line has Compose recreate the core's
+#    services that read it (traefik, api, web) and the agent is restarted,
+#    so it hands the new API the clusters' registry token at once; a new
+#    certificate recreates Traefik.
 # 7. `quality-data-agent install`, three runs (decision 0006), with the
 #    core's first-start commands between them (core decision 0082): after
 #    prepare (exit 4) `ca-init`, `up -d postgres` without waiting and
@@ -156,12 +163,12 @@ done
 # the public and internal routers would share one Host.
 [[ "${A[domain],,}" != "${A[machine-name],,}" ]] ||
   die "--machine-name ${A[machine-name]} is the app domain (--domain or the code's): give this server's own machine name"
-# This server's address, which the joined machines resolve its names to
-# (core ruling 106): an IPv4 or IPv6 address, no name.
-if [[ -n "${A[address]:-}" ]]; then
-  [[ "${A[address]}" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ || "${A[address]}" =~ ^[0-9A-Fa-f:]+$ ]] ||
-    die "--address is this server's IP address"
-fi
+# An --address given is checked here, before anything changes; without
+# it, the address is found once the .env's place is known (below).
+OCTET='(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])'
+is_address() { [[ "$1" =~ ^$OCTET(\.$OCTET){3}$ || "$1" =~ ^[0-9A-Fa-f]*:[0-9A-Fa-f:]+$ ]]; }
+[[ -z "${A[address]:-}" ]] || is_address "${A[address]}" ||
+  die "--address ${A[address]} is not an IP address: give this server's address on the network the joined machines reach it by"
 TLS_MODE="${A[tls-mode]:-file}"
 case "$TLS_MODE" in
 file)
@@ -219,6 +226,19 @@ if [[ -f "$MOD/.env" ]]; then
     die "$MOD/.env predates the database names quality_data and quality_data_app or QD_TLS_MODE: \
 this installation is not installed over or updated in place; move it by reinstall and restore"
   fi
+fi
+
+# This server's address, which the joined machines resolve its names to
+# (core ruling 106). Without --address: the .env's, or the source address
+# of the default route, said so; never left empty (the core would hand the
+# joined machines no QD_CORE_ADDR).
+kept_address=""
+[[ ! -f "$MOD/.env" ]] || kept_address="$(sed -n 's/^QD_CORE_ADDRESS=//p' "$MOD/.env" | tail -1)"
+if [[ -z "${A[address]:-}" && -z "$kept_address" ]]; then
+  A[address]="$(ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -1)" || true
+  is_address "${A[address]}" ||
+    die "no --address and no default route to take this server's address from: give --address IP, its address on the network the joined machines reach it by"
+  say "no --address: using ${A[address]}, the source address of this server's default route, as the address the joined machines reach it by (--address IP chooses another)"
 fi
 
 # Another installation's agent.toml: this server is reinstalled, not taken
@@ -390,13 +410,13 @@ if [[ ! -f "$MOD/.env" ]]; then
   chmod 0600 "$MOD/.env.new" && mv -f "$MOD/.env.new" "$MOD/.env"
 fi
 env_value() { sed -n "s/^$1=//p" "$MOD/.env" | tail -1; }
-TLS_CHANGED=""
+ENV_CHANGED="" CERT_CHANGED=""
 set_env() { # set_env KEY VALUE: that line of an existing .env
   [[ "$(env_value "$1")" != "$2" || "$(grep -c "^$1=" "$MOD/.env")" != 1 ]] || return 0
   say "setting $1 in $MOD/.env"
   { grep -v "^$1=" "$MOD/.env"; echo "$1=$2"; } >"$MOD/.env.new"
   chmod 0600 "$MOD/.env.new" && mv -f "$MOD/.env.new" "$MOD/.env"
-  TLS_CHANGED=yes
+  ENV_CHANGED=yes
 }
 set_env QD_TLS_MODE "$TLS_MODE"
 set_env ACME_EMAIL "${A[acme-email]:-}"
@@ -459,7 +479,7 @@ if [[ -n "${A[tls-cert]:-}" ]]; then
     install -m 0644 "${A[tls-cert]}" "$MOD/certs/.local.crt.new"
     mv -f "$MOD/certs/.local.key.new" "$MOD/certs/local.key"
     mv -f "$MOD/certs/.local.crt.new" "$MOD/certs/local.crt"
-    TLS_CHANGED=yes
+    CERT_CHANGED=yes
   fi
 elif [[ ! -f "$MOD/certs/local.crt" ]]; then
   # Traefik's default certificate, self-signed, until the customer's.
@@ -537,7 +557,14 @@ catch_up() {
 
 if [[ -f "$VAR/updater/installed.json" && ! -f "$VAR/updater/install.json" ]]; then
   say "already installed: the agent updates it (qd update asks for one now)"
-  if [[ -n "$TLS_CHANGED" ]]; then
+  # Compose recreates those whose configuration the .env changed; the
+  # agent then hands the new API the registry token it held in memory.
+  if [[ -n "$ENV_CHANGED" ]]; then
+    say "recreating the core's services that read the changed .env lines"
+    pkg up --detach --no-build --no-deps traefik api web || fail "could not recreate the core's services"
+    RESTART_AGENT=yes
+  fi
+  if [[ -n "$CERT_CHANGED" ]]; then
     say "recreating Traefik for the web's new certificate"
     pkg up --detach --no-build --force-recreate traefik || fail "could not recreate Traefik"
   fi
@@ -563,9 +590,14 @@ fi
 install -m 0644 "$HERE/systemd/quality-data-agent.service" "$ROOT/etc/systemd/system/quality-data-agent.service"
 if [[ -n "$ROOT" ]]; then
   say "under --root: systemctl enable --now quality-data-agent not run"
+  [[ -z "${RESTART_AGENT:-}" ]] || say "under --root: systemctl restart quality-data-agent not run"
 else
   systemctl daemon-reload
   systemctl enable --now quality-data-agent
+  if [[ -n "${RESTART_AGENT:-}" ]]; then
+    say "restarting the agent: it hands the new API the registry token at its start"
+    systemctl restart quality-data-agent
+  fi
 fi
 
 # --- 9. The first administrator ------------------------------------------------------
