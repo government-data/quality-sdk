@@ -22,6 +22,10 @@ impl Package for Fake {
         }
         Ok(found)
     }
+
+    fn executable(&self, _: &str) -> Result<bool, String> {
+        Ok(false)
+    }
 }
 
 fn package(files: &[(&str, &[u8])]) -> Fake {

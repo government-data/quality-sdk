@@ -60,3 +60,22 @@ fn compose_yml_comes_first_and_each_file_once() {
     assert_eq!(files[2].size, 2);
     std::fs::remove_dir_all(d).unwrap();
 }
+
+#[test]
+fn a_file_is_executable_when_its_mode_in_the_package_has_an_execute_bit() {
+    use std::os::unix::fs::PermissionsExt;
+    let d = dir("modes");
+    let mode = |p: &str, m: u32| {
+        std::fs::set_permissions(d.join(p), std::fs::Permissions::from_mode(m)).unwrap();
+    };
+    mode("compose/a.sh", 0o755);
+    mode("compose/inner/b.conf", 0o644);
+    let p = Dir(d.clone());
+    assert!(p.executable("compose/a.sh").unwrap());
+    assert!(!p.executable("compose/inner/b.conf").unwrap());
+    assert!(p.executable("nowhere").is_err());
+    let files = collect("services: {}\n", &["compose".to_string()], &p).unwrap();
+    let modes: Vec<bool> = files.iter().map(|f| f.executable).collect();
+    assert_eq!(modes, [false, true, false], "compose.yml, a.sh, b.conf");
+    std::fs::remove_dir_all(d).unwrap();
+}

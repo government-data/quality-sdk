@@ -20,6 +20,11 @@ impl Package for Fake {
         }
         Ok(found)
     }
+
+    /// A `*.sh` file has an execute bit here.
+    fn executable(&self, path: &str) -> Result<bool, String> {
+        Ok(path.ends_with(".sh"))
+    }
 }
 
 const COMPOSE: &str = r#"
@@ -203,7 +208,31 @@ fn a_role_gets_compose_yml_and_the_package_files_its_services_mount() {
     assert_eq!(compose.size, MOUNTS.len());
     let sent = serde_json::to_value(compose).unwrap();
     assert!(sent.get("size").is_none(), "{sent}");
-    assert_eq!(sent.as_object().unwrap().len(), 3);
+    assert_eq!(sent.as_object().unwrap().len(), 4);
+}
+
+#[test]
+fn each_file_says_whether_its_mode_in_the_package_lets_it_run() {
+    let m = manifest("    - { name: lake, services: [rustfs, gate], strategy: all }\n");
+    let roles = derive("lake-rustfs", &m, MOUNTS, &env(), &package());
+    let modes: Vec<(&str, bool)> = roles[0]
+        .files
+        .iter()
+        .map(|f| (f.path.as_str(), f.executable))
+        .collect();
+    // The gate's entry point runs although it has no `#!`: the package's
+    // mode says so, as on the master.
+    assert_eq!(
+        modes,
+        [
+            ("compose.yml", false),
+            ("compose/rustfs-tls.sh", true),
+            ("gate/conf/gate.yml", false),
+            ("gate/entrypoint.sh", true)
+        ]
+    );
+    let sent = serde_json::to_value(&roles[0].files[3]).unwrap();
+    assert_eq!(sent["executable"], true);
 }
 
 #[test]

@@ -345,6 +345,7 @@ fn a_module_s_roles_are_sent_as_the_core_reads_them_and_none_is_not_sent() {
         files: vec![crate::role_files::RoleFile::new(
             "compose.yml",
             b"services: {}\n",
+            false,
         )],
         env: [("IMAGE_RUSTFS".to_string(), image.clone())].into(),
         uid: 10001,
@@ -362,6 +363,7 @@ fn a_module_s_roles_are_sent_as_the_core_reads_them_and_none_is_not_sent() {
                 "path": "compose.yml",
                 "sha256": "fa6ccea1ca4e3a031d9e99f25cc05db803aa9bac642c000ddab14f6d9da54b52",
                 "content_base64": "c2VydmljZXM6IHt9Cg==",
+                "executable": false,
             }],
             "env": { "IMAGE_RUSTFS": image },
             "uid": 10001,
