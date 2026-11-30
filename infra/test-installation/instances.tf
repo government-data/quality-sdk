@@ -23,20 +23,23 @@ resource "aws_key_pair" "person" {
 }
 
 locals {
-  internal_domain = var.internal_domain != "" ? var.internal_domain : "internal.${var.app_domain}"
+  # The master's names on its one port: APP_DOMAIN (the web, the join), its
+  # machine name (the internal entry point), lakegate.<name> (the lake
+  # gates' check) and trino.<name> (the coordinator).
+  master_names = "${var.app_domain} ${var.master_name} lakegate.${var.master_name} trino.${var.master_name}"
   # Fixed private addresses, so each machine's /etc/hosts names the others
   # before they exist.
   master_ip = cidrhost(aws_subnet.public.cidr_block, 10)
   lake_ip   = cidrhost(aws_subnet.public.cidr_block, 11)
-  # APP_DOMAIN and the internal name are the master's private address, so
-  # the join and renewal stay inside the VPC; the lake's name (its S3 and
+  # The master's names are its private address, so the join, renewal and
+  # the lake's check stay inside the VPC; the lake's name (its S3 and
   # catalog) and admin.<its name> (its admin adapter, decision 0091 ruling
   # 72) are the lake's, on its one port.
   hosts = {
     master       = "${local.lake_ip} ${var.lake_name} admin.${var.lake_name}"
-    lake         = "${local.master_ip} ${var.app_domain} ${local.internal_domain}"
+    lake         = "${local.master_ip} ${local.master_names}"
     trino-worker = <<-EOT
-      ${local.master_ip} ${var.app_domain} ${local.internal_domain}
+      ${local.master_ip} ${local.master_names}
       ${local.lake_ip} ${var.lake_name} admin.${var.lake_name}
     EOT
   }

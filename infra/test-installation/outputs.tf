@@ -4,7 +4,7 @@ output "public_ips" {
 }
 
 output "private_ips" {
-  description = "Each machine's address inside the VPC; the clusters resolve app_domain and the internal name to the master's."
+  description = "Each machine's address inside the VPC; the clusters resolve app_domain and the master's names (master_name, lakegate.<it>, trino.<it>) to the master's."
   value       = { for name, m in aws_instance.machine : name => m.private_ip }
 }
 
