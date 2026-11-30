@@ -437,8 +437,9 @@ new_root code && code_args
 run "${CARGS[@]}"
 check "--code alone: it enrols as the code's installation and waits (10)" bash -c \
   "test $rc = 10 && grep -q 'enrol --installation qd-01jdxk5v2r8m3f9q7w4t6y0bnc' '$WORK/log'"
-run "${CARGS[@]}" --certificate "$WORK/certificate.pem"
+run "${CARGS[@]}" --certificate "$WORK/certificate.pem" --address 10.0.0.7
 check "--code: installed (0)" test "$rc" = 0
+check "--code with --address: the server's address in the .env" grep -qx 'QD_CORE_ADDRESS=10.0.0.7' "$MOD/.env"
 toml="$ROOT/etc/quality-data/agent.toml"
 check "--code: agent.toml has the code's installation, channel and AWS side" bash -c \
   "grep -qx 'installation = \"qd-01jdxk5v2r8m3f9q7w4t6y0bnc\"' '$toml' && grep -qx 'channel = \"patch\"' '$toml' &&
