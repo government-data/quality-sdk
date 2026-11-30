@@ -137,6 +137,11 @@ impl InstallationCode {
     }
 }
 
+/// What `qd code show` prints: the code's [`InstallationCode::shell_lines`].
+pub fn show(code: &str) -> Result<String, String> {
+    InstallationCode::decode(code).map(|c| c.shell_lines())
+}
+
 /// A new installation's id: `qd-` and the lowercase ULID of `millis` since
 /// the epoch (48 bits; higher bits are dropped) and `random` (80 bits).
 pub fn new_id(millis: u64, random: [u8; 10]) -> String {

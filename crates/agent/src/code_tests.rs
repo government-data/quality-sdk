@@ -136,3 +136,10 @@ fn damaged_or_foreign_codes_are_refused() {
     v2["v"] = 2.into();
     assert!(err(&json(&v2.to_string())).contains("format 2"));
 }
+
+#[test]
+fn show_prints_the_lines_of_a_good_code_only() {
+    let code = example().encode().unwrap();
+    assert_eq!(show(&code).unwrap(), example().shell_lines());
+    assert!(show("qdc1-!!").is_err());
+}

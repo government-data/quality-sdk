@@ -3,6 +3,10 @@
 # decision 0006): run as root, idempotent (run again, it does only what is
 # missing, and resumes an install cut halfway).
 #
+#   sudo packaging/install.sh --code CODE \
+#     --index-key index-key.pem --machine-name NAME --agent ./quality-data-agent \
+#     [install.sh's other options]
+#
 #   sudo packaging/install.sh --installation ID --bucket NAME \
 #     --trust-anchor-arn ARN --profile-arn ARN --role-arn ARN \
 #     --index-key index-key.pem --domain APP_DOMAIN --machine-name NAME \
@@ -11,6 +15,13 @@
 #     [--signing-helper FILE] [--version V] [--updater-name NAME] \
 #     [--tls-mode file|acme] [--tls-cert FILE --tls-key FILE] [--acme-email ADDRESS] \
 #     [--install-docker] [--admin-email ADDRESS] [--timezone ZONE] [--root DIR]
+#
+# --code CODE, the installation code `qsdk new-installation` printed
+# (decision 0018), gives --installation, --region, --bucket, the three ARNs,
+# --channel and --domain; the agent (--agent, or the one installed) reads
+# it. One of those options given too must equal the code's, or it is
+# refused. The pinned index key must be the one the code names (its DER's
+# SHA-256). The code is not a secret.
 #
 # 1. Docker and the system-wide Compose plugin, at least Docker Engine
 #    29.4.1 and Compose 5.1.3, or it refuses. With --install-docker and no
@@ -65,6 +76,9 @@
 #    (core decision 0079); the core checks the name. Without it the platform
 #    stays on UTC, or on what was set before (decision 0007 point 5).
 #
+# A server whose agent.toml names another installation is refused (exit 2)
+# before anything changes: it is reinstalled, not taken over.
+#
 # It names only quality-data, the hub every installation has. A
 # quality-data .env from before the core's new database names or without
 # QD_TLS_MODE is refused (exit 2) before anything changes: that
@@ -89,11 +103,12 @@ fail() { echo "error: $*" >&2; exit 1; }
 say() { echo "install: $*"; }
 
 declare -A A=([channel]=stable [region]=us-east-1 [updater-name]=updater)
+declare -A GIVEN=()
 while (($#)); do
   case "$1" in
   -h | --help) sed -n '2,/^set -euo/p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 0 ;;
   --install-docker) A[install-docker]=yes; shift ;;
-  --*) [[ $# -ge 2 ]] || die "$1 needs a value"; A[${1#--}]="$2"; shift 2 ;;
+  --*) [[ $# -ge 2 ]] || die "$1 needs a value"; A[${1#--}]="$2"; GIVEN[${1#--}]=yes; shift 2 ;;
   *) die "unexpected argument $1" ;;
   esac
 done
@@ -101,13 +116,34 @@ done
   die "--sdk is no longer used: the agent enrols the server (qd enrol); run this again without --sdk"
 for k in "${!A[@]}"; do
   case "$k" in
-  installation | channel | region | bucket | trust-anchor-arn | profile-arn | role-arn | index-key | \
+  code | installation | channel | region | bucket | trust-anchor-arn | profile-arn | role-arn | index-key | \
     certificate | domain | machine-name | tls-mode | tls-cert | tls-key | acme-email | agent | signing-helper | \
     version | updater-name | \
     install-docker | admin-email | timezone | root) ;;
   *) die "unknown option --$k" ;;
   esac
 done
+# The installation code: the agent decodes it (one parser, in Rust), and
+# its key=value lines fill the options it carries.
+declare -A CODE=()
+if [[ -n "${A[code]:-}" ]]; then
+  decoder="${A[agent]:-${A[root]:-}/usr/local/bin/quality-data-agent}"
+  [[ -x "$decoder" ]] || die "--code needs the agent to read it: give --agent"
+  lines="$("$decoder" code show "${A[code]}")" || die "--code is not an installation code (see above)"
+  while IFS='=' read -r key value; do
+    case "$key" in
+    installation | region | bucket | channel | domain) opt=$key ;;
+    trust_anchor_arn | profile_arn | role_arn) opt=${key//_/-} ;;
+    index_key_sha256) CODE[$key]=$value; continue ;;
+    *) die "the agent read an unknown field $key from --code" ;;
+    esac
+    if [[ -n "${GIVEN[$opt]:-}" && "${A[$opt]}" != "$value" ]]; then
+      die "--$opt ${A[$opt]} differs from the code's $value"
+    fi
+    A[$opt]=$value
+  done <<<"$lines"
+  [[ -n "${CODE[index_key_sha256]:-}" ]] || die "the agent read no index key from --code"
+fi
 for k in installation bucket trust-anchor-arn profile-arn role-arn domain machine-name; do
   [[ -n "${A[$k]:-}" ]] || die "--$k is required (--help)"
 done
@@ -169,6 +205,22 @@ if [[ -f "$MOD/.env" ]]; then
     die "$MOD/.env predates the database names quality_data and quality_data_app or QD_TLS_MODE: \
 this installation is not installed over or updated in place; move it by reinstall and restore"
   fi
+fi
+
+# Another installation's agent.toml: this server is reinstalled, not taken
+# over (decision 0018; no transition from an earlier installation).
+if [[ -f "$ETC/agent.toml" ]]; then
+  here="$(sed -n 's/^installation = "\(.*\)"$/\1/p' "$ETC/agent.toml" | head -1)"
+  [[ "$here" == "${A[installation]}" ]] ||
+    die "$ETC/agent.toml is installation $here, not ${A[installation]}: reinstall this server instead"
+fi
+# The index key to pin (given, or pinned before) is the code's: its DER's
+# SHA-256. A key that is not PEM hashes as nothing and is refused too.
+if [[ -n "${CODE[index_key_sha256]:-}" ]]; then
+  key_file="${A[index-key]:-$ETC/index-key.pem}"
+  [[ -f "$key_file" ]] || die "the index's public key is not pinned: give --index-key"
+  key_sha="$({ openssl pkey -pubin -in "$key_file" -outform DER 2>/dev/null || true; } | sha256sum | cut -d' ' -f1)"
+  [[ "$key_sha" == "${CODE[index_key_sha256]}" ]] || die "$key_file is not the index key the code names"
 fi
 
 own() { # own UID PATH...
