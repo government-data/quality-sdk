@@ -7,6 +7,7 @@ use std::time::Duration;
 use chrono::{DateTime, Utc};
 
 use super::replica::{refuse, to_dump};
+use super::role_backup::wait_role_backup;
 use super::{enter, finish, leave_maintenance, outcome, Drain, Host, Who, DRAIN_POLL};
 use crate::state::{OutcomeKind, Phase, Previous, SavedPackage, State, Target};
 
@@ -100,6 +101,8 @@ pub(super) fn back_up(
     };
     let prepare = || -> Result<(PathBuf, Previous), String> {
         let backup = host.back_up(&dump)?;
+        let timeout = Duration::from_secs(host.orders().policy.role_backup_timeout_secs);
+        wait_role_backup(host, &backup, &dump, timeout)?;
         let installed = host.installed()?;
         let mut packages = Vec::with_capacity(installed.modules.len());
         // Each module at its own installed version, not the platform's.

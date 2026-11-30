@@ -15,7 +15,9 @@
 //! 4. **Back up** and check the backup. If it fails, nothing is touched. A
 //!    volume backed up by a replica in sync is not copied; with no replica
 //!    it is dumped as any critical piece; a replica not in sync refuses
-//!    the update, asked here and before maintenance.
+//!    the update, asked here and before maintenance. A critical volume of
+//!    a role's service is dumped on the role's own machines, and the
+//!    backup waits until each of them checked it.
 //! 5. **Apply**: keep the current package, put the new one, bring it up.
 //! 6. **Verify** that the expected version answers.
 //! 7. If not: **go back** to the previous package on the same database (the
@@ -36,6 +38,7 @@ mod order;
 mod prepare;
 mod recover;
 mod replica;
+mod role_backup;
 
 use apply::{apply, verify};
 use drain::{back_up, drain};
@@ -43,6 +46,7 @@ pub use order::apply_order;
 use prepare::waiting;
 use recover::{restore, roll_back};
 pub use replica::{Replica, ReplicaState};
+pub use role_backup::{RoleBackup, ROLE_BACKUP_POLL};
 
 /// What the cloud offers this installation: a platform version and its
 /// modules (decision 0003).
@@ -135,6 +139,13 @@ pub trait Host {
     /// whose backup is a replica is not copied, unless it is in `dump`:
     /// those with no replica (`no_replica`), dumped and checked too.
     fn back_up(&self, dump: &[Replica]) -> Result<PathBuf, String>;
+    /// Ask the core for the backup, under the master's backup `id`, of
+    /// every critical volume of a role's service (decision 0020), dumped on
+    /// the role's own machines, and say where it stands. Asked again with
+    /// the same id it is the same request. [`RoleBackup::NotNeeded`] when
+    /// no installed module has such a volume; `dump` says which volumes
+    /// backed up by a replica have none.
+    fn role_backup(&self, id: &str, dump: &[Replica]) -> Result<RoleBackup, String>;
     /// Copy the files of `module`'s installed package.
     fn save_package(&self, module: &str, version: &str) -> Result<(PathBuf, Vec<String>), String>;
     /// The files a package carries.
