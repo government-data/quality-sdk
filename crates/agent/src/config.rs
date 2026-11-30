@@ -108,7 +108,7 @@ impl Config {
         Ok(config)
     }
 
-    fn check(&self) -> Result<(), String> {
+    pub(crate) fn check(&self) -> Result<(), String> {
         check_installation(&self.installation)?;
         let aws = &self.aws;
         if aws.region.is_empty()
