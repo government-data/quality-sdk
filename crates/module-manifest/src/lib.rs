@@ -26,6 +26,7 @@
 
 mod checks;
 mod data;
+mod endpoint;
 mod error;
 mod events;
 mod model;
@@ -37,6 +38,7 @@ mod topology;
 mod validate;
 
 pub use checks::{lost_on_removal, unmet, Loss, Unmet, Why};
+pub use endpoint::{expand as expand_endpoint, Endpoint, CORE_PLACEHOLDER, ENDPOINT};
 pub use error::ManifestError;
 pub use events::{
     ConsumedEvent, Consumes, ProvidedEvent, CORE_TOPIC_PREFIX, MAX_EVENTS, MAX_TOPIC_LEN,
@@ -120,3 +122,9 @@ pub const ROLE_SECRETS_FROM_AGENT: &str = "0.14.0";
 /// role's machine gives its secrets and its copy of the machine's
 /// certificate to root, which the module's containers cannot read.
 pub const ROLE_UID_AGENT: &str = "0.21.0";
+
+/// The first agent version that writes a provided capability's `endpoint`
+/// into its consumers' `.env` as `QD_CAP_<NAME>_*` (decision 0009, amended
+/// 2026-11-30): an older one writes none, so a consumer's compose would
+/// miss its provider's address.
+pub const ENDPOINT_AGENT: &str = "0.21.3";

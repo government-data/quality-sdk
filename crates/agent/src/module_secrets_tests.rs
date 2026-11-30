@@ -179,6 +179,25 @@ fn the_env_gets_the_agents_keys_and_keeps_every_other_line() {
 }
 
 #[test]
+fn a_providers_endpoint_lines_are_the_agents_and_go_when_no_longer_written() {
+    let root = Root::new("env-cap");
+    let s = root.secrets();
+    let env = root.module().join(".env");
+    std::fs::write(&env, "MY_SETTING=1\nQD_CAP_OLD_URL=https://old\n").unwrap();
+    let url = (
+        "QD_CAP_SQL_QUERY_URL",
+        "https://trino.qd-master".to_string(),
+    );
+    s.write_env("bi", &[url]).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(&env).unwrap(),
+        "MY_SETTING=1\nQD_CAP_SQL_QUERY_URL=https://trino.qd-master\n"
+    );
+    s.write_env("bi", &[]).unwrap();
+    assert_eq!(std::fs::read_to_string(&env).unwrap(), "MY_SETTING=1\n");
+}
+
+#[test]
 fn the_ca_is_copied_public() {
     let root = Root::new("ca");
     let paths = Paths::under(&root.0);

@@ -12,7 +12,7 @@
 //!   padding, or a new private key (`ed25519`, `p256`, decision 0012) as
 //!   PKCS#8 in standard base64; never a newline.
 //! - **`.env`** gets only what is not secret, the `QD_*` keys the agent
-//!   owns ([`AGENT_KEYS`]); every other line is kept.
+//!   owns ([`agent_key`]); every other line is kept.
 //! - **The installation's CA** (public) copied to `<module>/ca.crt`
 //!   (`0444`) for a module with a database.
 //!
@@ -43,6 +43,13 @@ pub const AGENT_KEYS: &[&str] = &[
     "QD_CORE_URL",
     "QD_MACHINE_DIR",
 ];
+
+/// Whether the agent owns `key` in a module's `.env`: one of
+/// [`AGENT_KEYS`], or a provider's endpoint (`QD_CAP_*`, decision 0009,
+/// amended 2026-11-30), dropped when no longer written.
+pub fn agent_key(key: &str) -> bool {
+    AGENT_KEYS.contains(&key) || key.starts_with(crate::modules::endpoints::PREFIX)
+}
 
 /// The host of the OIDC issuer's URL, for `QD_OIDC_HOST`: no scheme,
 /// user, port or path, in lower case. A module's containers map it to the
@@ -263,7 +270,7 @@ impl ModuleSecrets {
     /// their order, after the lines it keeps); written whole, `0600`.
     pub fn write_env(&self, module: &str, vars: &[(&str, String)]) -> Result<(), String> {
         for (k, v) in vars {
-            if !AGENT_KEYS.contains(k) || v.contains(['\n', '\r']) {
+            if !agent_key(k) || v.contains(['\n', '\r']) {
                 return Err(format!("{module}: {k} cannot go in its .env"));
             }
         }
@@ -277,7 +284,7 @@ impl ModuleSecrets {
             .lines()
             .filter(|l| {
                 let key = l.split('=').next().unwrap_or_default().trim();
-                !AGENT_KEYS.contains(&key)
+                !agent_key(key)
             })
             .collect();
         while out.last().is_some_and(|l| l.trim().is_empty()) {

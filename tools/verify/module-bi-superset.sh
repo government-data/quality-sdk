@@ -8,11 +8,13 @@
 # main's API image, its OIDC provider and PostgreSQL); bi-superset's own
 # module.yaml and compose.yml from a checkout (BI_SUPERSET_DIR) and its image
 # built from it; Valkey 9.0.8; `qsvtrino` (module-bi-superset/), a stand-in
-# provider of sql-query with `token-audience: trino`. No Trino runs: this
-# checks the install and the sign-in, not a query.
+# provider of sql-query with `token-audience: trino` and its endpoint. No
+# Trino runs: this checks the install and the sign-in, not a query.
 #
 #   1. `add qsvtrino`, then `add bi-superset`: healthy (superset-init done,
-#      Superset and Valkey up), both clients registered, the database made;
+#      Superset and Valkey up), both clients registered, the database made,
+#      the provider's endpoint in its .env (QD_CAP_SQL_QUERY_*) and, from
+#      bi-superset 0.2.0, Superset's Trino connection made from it;
 #   2. the core's admin signs in to the core, then to Superset through the
 #      people's client: the sign-in ends on Superset's welcome page under
 #      /bi, the username is the account id, the roles come from bi_roles;
@@ -138,6 +140,15 @@ expect "1. both clients registered and enabled" "bi-superset-machine:true:trino 
      from oidc_clients where client_id like 'bi-superset%' order by 1" | tr '\n' ' ')"
 expect "1. the role and its database" "bi_superset:true:bi_superset" \
   "$(core_sql "select r.rolname||':'||r.rolcanlogin||':'||d.datname from pg_roles r join pg_database d on d.datdba = r.oid where r.rolname = 'bi_superset'")"
+env_value() { sed -n "s/^$1=//p" "$MOD/.env"; }
+CORE_NAME="$(env_value QD_CORE_NAME)"
+expect "1. the provider's endpoint in its .env" "https://trino.$CORE_NAME trino.$CORE_NAME trino" \
+  "$(env_value QD_CAP_SQL_QUERY_URL) $(env_value QD_CAP_SQL_QUERY_HOST) $(env_value QD_CAP_SQL_QUERY_AUDIENCE)"
+if [ "$(sed -n 's/^version: //p' "$BI/module.yaml")" != 0.1.0 ]; then
+  expect "1. Superset's Trino connection from the endpoint" "trino://trino.$CORE_NAME:443/gold" \
+    "$(docker exec "$CN-postgres" psql -U postgres -d bi_superset -XAtc \
+      "select sqlalchemy_uri from dbs where database_name = 'Quality results'")"
+fi
 
 # --- 2. the admin signs in to Superset -------------------------------------------------
 login() {

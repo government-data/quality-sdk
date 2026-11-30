@@ -238,6 +238,7 @@ pub fn provision(
     p: &dyn Provision,
     m: &Manifest,
     audiences: &[String],
+    consumed: &[super::endpoints::Consumed],
     save: &mut dyn FnMut(&str) -> Result<(), String>,
 ) -> Result<(), String> {
     let uid = m.secrets.uid;
@@ -251,11 +252,14 @@ pub fn provision(
     if m.name == crate::CORE {
         return Ok(());
     }
+    let mut endpoints = Vec::new();
     let mut env: Vec<(&str, String)> = Vec::new();
     if provides_anything(m) {
         let dir = p.secrets_dir(&m.name);
         env.push(("QD_SECRETS_DIR", dir.display().to_string()));
-        env.extend(p.core_values()?);
+        let core = p.core_values()?;
+        endpoints = super::endpoints::with_core_values(consumed, &core)?;
+        env.extend(core);
         let machine = p.machine_files(&m.name, uid)?;
         env.push(("QD_MACHINE_DIR", machine.display().to_string()));
     }
@@ -286,6 +290,7 @@ pub fn provision(
             env.push(("QD_OIDC_MACHINE_CLIENT_ID", id));
         }
     }
+    env.extend(endpoints.iter().map(|(k, v)| (k.as_str(), v.clone())));
     save("env")?;
     p.write_env(&m.name, &env)
 }

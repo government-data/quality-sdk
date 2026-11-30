@@ -261,7 +261,8 @@ impl Host for AgentHost {
             manifests.extend(compose.manifest(name)?);
         }
         let audiences = provision::audiences(&m, &manifests)?;
-        provision::provision(p, &m, &audiences, &mut |_| Ok(()))
+        let consumed = crate::modules::endpoints::consumed(&m, &manifests);
+        provision::provision(p, &m, &audiences, &consumed, &mut |_| Ok(()))
     }
     /// The installed version's modules started, then quality-data told
     /// which they are (after an install and after going back alike).

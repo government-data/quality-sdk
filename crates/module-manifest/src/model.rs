@@ -234,7 +234,8 @@ impl Manifest {
     /// [`crate::ROLE_UID_AGENT`] for `topology` with a `secrets.uid`
     /// (ruling C1);
     /// [`crate::REMOVAL_AGENT`]
-    /// for `removal` (decision 0015); none for a manifest that uses none of
+    /// for `removal` (decision 0015); [`crate::ENDPOINT_AGENT`] for a
+    /// provided capability's `endpoint` (decision 0009); none for a manifest that uses none of
     /// them.
     pub fn agent_needed(&self) -> Option<semver::Version> {
         let module_add = self.oidc.is_some()
@@ -249,6 +250,8 @@ impl Manifest {
         let roles = || self.topology.iter().flat_map(|t| &t.roles);
         let role_secrets = roles().any(|r| !r.secrets.is_empty());
         let shared = roles().flat_map(|r| &r.secrets).any(|s| s.from().is_some());
+        let endpoint =
+            (self.provides.capabilities.iter()).any(|c| c.properties.contains_key(crate::ENDPOINT));
         let version = |v: &str| semver::Version::parse(v).expect("a version");
         let needed = [
             module_add.then(|| version(crate::MODULE_ADD_AGENT)),
@@ -265,6 +268,7 @@ impl Manifest {
             self.removal
                 .is_some()
                 .then(|| version(crate::REMOVAL_AGENT)),
+            endpoint.then(|| version(crate::ENDPOINT_AGENT)),
         ];
         needed.into_iter().flatten().max()
     }

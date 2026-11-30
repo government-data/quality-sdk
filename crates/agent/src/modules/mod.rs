@@ -32,6 +32,7 @@ use updater::state::Modules;
 use crate::CORE;
 
 pub mod adapters;
+pub mod endpoints;
 pub mod provision;
 pub mod provisioner;
 pub mod purge;
@@ -130,6 +131,7 @@ pub fn add(host: &dyn ModuleHost, module: &str) -> Result<Added, String> {
         warnings.extend(provision::events_warning(&manifest, p.features()));
     }
     let audiences = provision::audiences(&manifest, &manifests)?;
+    let consumed = endpoints::consumed(&manifest, &manifests);
     let version = manifest.version.to_string();
     let step = std::cell::RefCell::new(String::from("prepared"));
     let mut save = |s: &str| {
@@ -148,7 +150,7 @@ pub fn add(host: &dyn ModuleHost, module: &str) -> Result<Added, String> {
         host.put_package(module, &package)?;
         save("prepared")?;
         if provision::provides_anything(&manifest) {
-            provision::provision(p, &manifest, &audiences, &mut save)?;
+            provision::provision(p, &manifest, &audiences, &consumed, &mut save)?;
         }
         save("started")?;
         let mut modules = installed.modules.clone();
