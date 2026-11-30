@@ -231,6 +231,8 @@ impl Manifest {
     /// (decision 0009); [`crate::ROLE_SECRETS_AGENT`] for
     /// `topology.roles[].secrets` (decision 0013);
     /// [`crate::ROLE_SECRETS_FROM_AGENT`] for a secret's `from` (ruling 96);
+    /// [`crate::ROLE_UID_AGENT`] for `topology` with a `secrets.uid`
+    /// (ruling C1);
     /// [`crate::REMOVAL_AGENT`]
     /// for `removal` (decision 0015); none for a manifest that uses none of
     /// them.
@@ -258,6 +260,8 @@ impl Manifest {
             audiences.then(|| version(crate::MACHINE_AUDIENCES_AGENT)),
             role_secrets.then(|| version(crate::ROLE_SECRETS_AGENT)),
             shared.then(|| version(crate::ROLE_SECRETS_FROM_AGENT)),
+            (self.topology.is_some() && self.secrets.uid != 0)
+                .then(|| version(crate::ROLE_UID_AGENT)),
             self.removal
                 .is_some()
                 .then(|| version(crate::REMOVAL_AGENT)),

@@ -53,6 +53,19 @@ fn with_requires(secrets: &str) -> Result<Manifest, module_manifest::ManifestErr
 }
 
 #[test]
+fn roles_with_a_secrets_uid_need_the_agent_that_tells_it() {
+    let text = "name: query-trino\nversion: 0.2.1\nsecrets: { uid: 1000 }\n\
+        topology:\n  roles:\n    - { name: trino-worker, services: [worker], strategy: all }\n";
+    let m = module_manifest::Manifest::parse(text).unwrap();
+    assert_eq!(m.secrets.uid, 1000);
+    assert!(m.secrets.generate.is_empty());
+    assert_eq!(
+        m.agent_needed().map(|v| v.to_string()).as_deref(),
+        Some(module_manifest::ROLE_UID_AGENT)
+    );
+}
+
+#[test]
 fn a_role_takes_a_secret_from_a_required_capabilitys_provider() {
     let m = with_requires("[own, { name: trino-shared-secret, from: trino-cluster }]").unwrap();
     let role = &m.topology.as_ref().unwrap().roles[0];
