@@ -10,6 +10,10 @@ commands:
             sign-enrolment`. Needs --installation ID. Run again, it keeps
             the key
   config    read and check /etc/quality-data/agent.toml
+  status    what is installed (the platform version and its modules), the
+            update engine's phase and last outcome, and an install in
+            progress, read from this server's files (exit status 1 when
+            nothing is installed)
   check     check the AWS side end to end: credentials, the signed index,
             the registry and one report of kind `check` (no image is
             pulled, nothing published; packages only with --download)
