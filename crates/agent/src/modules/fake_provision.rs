@@ -17,6 +17,8 @@ pub(crate) struct FakeProvision {
     pub(crate) progress: RefCell<BTreeMap<String, Progress>>,
     pub(crate) secrets: RefCell<BTreeMap<(String, String), String>>,
     pub(crate) env: RefCell<BTreeMap<String, Vec<(String, String)>>>,
+    /// Each copy of the machine's certificate asked for, with its uid.
+    pub(crate) machine: RefCell<Vec<(String, u32)>>,
     /// What was asked of the core and PostgreSQL, in order.
     pub(crate) notes: RefCell<Vec<String>>,
     pub(crate) events: RefCell<Vec<AuditEvent>>,
@@ -143,11 +145,11 @@ impl Provision for FakeProvision {
         Ok(vec![
             ("QD_CORE_NAME", "qd-master".into()),
             ("QD_CORE_URL", "https://qd-master/api".into()),
-            (
-                "QD_MACHINE_DIR",
-                "/opt/quality-data/quality-data/machine".into(),
-            ),
         ])
+    }
+    fn machine_files(&self, module: &str, uid: u32) -> Result<PathBuf, String> {
+        self.machine.borrow_mut().push((module.into(), uid));
+        Ok(PathBuf::from(format!("/opt/quality-data/{module}/machine")))
     }
     fn create_database(&self, role: &str, password: &Secret, dbs: &[String]) -> Result<(), String> {
         self.note(format!(

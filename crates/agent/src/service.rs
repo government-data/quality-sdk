@@ -176,6 +176,27 @@ pub fn disable_left_clients(paths: &Paths) {
     }
 }
 
+/// Every module's copy of the master's machine certificate brought up to
+/// the core's (decision 0013, ruling C1): before each round, so a renewal
+/// by the core's `node` reaches the modules within a round.
+pub fn sync_machine_files(paths: &Paths) {
+    let p = crate::modules::provisioner::Provisioner::new(paths, None, "unused");
+    let source = match p.machine_source() {
+        Ok(s) => s,
+        Err(err) => {
+            tracing::debug!("no machine certificate to copy: {err}");
+            return;
+        }
+    };
+    let (written, failed) = crate::machine_copies::MachineCopies::new(paths).sync(&source);
+    for module in written {
+        tracing::info!(%module, "the machine certificate was copied again");
+    }
+    for (module, err) in failed {
+        tracing::warn!(%module, "its copy of the machine certificate is not up to date: {err}");
+    }
+}
+
 /// The agent's lock, held while it lives: one agent per installation.
 pub fn lock(paths: &Paths) -> Result<File, String> {
     let path = paths.data_dir().join("updater/agent.lock");
