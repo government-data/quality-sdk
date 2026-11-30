@@ -54,6 +54,10 @@ pub trait Provision {
     fn copy_ca(&self, module: &str) -> Result<PathBuf, String>;
     /// The name the core's PostgreSQL is reached by (`POSTGRES_SERVER_NAME`).
     fn database_host(&self) -> Result<String, String>;
+    /// The installation's own values every provisioned module gets
+    /// (decision 0012, ruling R1 of 2026-11-29): `QD_CORE_NAME`,
+    /// `QD_CORE_URL` and `QD_MACHINE_DIR`.
+    fn core_values(&self) -> Result<Vec<(&'static str, String)>, String>;
     fn create_database(
         &self,
         role: &str,
@@ -100,6 +104,13 @@ pub struct Progress {
 /// Whether a manifest asks for anything the agent provides.
 pub fn provides_anything(m: &Manifest) -> bool {
     m.oidc.is_some() || !m.secrets.generate.is_empty() || m.database_role().is_some()
+}
+
+/// Whether provisioning `m` needs the core answering: OIDC clients, a
+/// database role (on the core's PostgreSQL) or permissions. On a first
+/// install such a module starts only once the updater certificate exists.
+pub fn needs_core(m: &Manifest) -> bool {
+    m.oidc.is_some() || m.database_role().is_some() || m.permissions.is_some()
 }
 
 /// The core's features a manifest needs, refused with the reason when
@@ -233,6 +244,7 @@ pub fn provision(
     if provides_anything(m) {
         let dir = p.secrets_dir(&m.name);
         env.push(("QD_SECRETS_DIR", dir.display().to_string()));
+        env.extend(p.core_values()?);
     }
     if let Some(role) = m.database_role() {
         save("database")?;

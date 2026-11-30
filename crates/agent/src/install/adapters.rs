@@ -24,6 +24,8 @@ pub struct Adapters {
     cloud: AwsCloud,
     packages: PackageFiles,
     compose: DockerCompose,
+    /// The agent's helper image, for the PostgreSQL adapter.
+    helper: String,
 }
 
 impl std::fmt::Debug for Adapters {
@@ -43,6 +45,7 @@ impl Adapters {
             cloud: AwsCloud::from_config(&config, paths)?,
             packages: PackageFiles::new(paths),
             compose: DockerCompose::new(paths),
+            helper: config.helper_image(),
         })
     }
 }
@@ -72,8 +75,44 @@ impl Installer for Adapters {
     fn put_version(&self, v: &str, modules: &Modules, order: &[String]) -> Result<(), String> {
         Compose::put_version(&self.compose, v, modules, order)
     }
+    /// Each module that needs nothing from the core, in order, provisioned
+    /// first when it asks for anything (without the core: secrets and
+    /// the installation's values), then up; then every route.
     fn start(&self) -> Result<(), String> {
-        Compose::start(&self.compose)
+        use crate::modules::provision;
+        let local = crate::modules::provisioner::Provisioner::new(&self.paths, None, &self.helper);
+        for module in self.compose.order()? {
+            let Some(m) = Compose::manifest(&self.compose, &module)? else {
+                self.compose.up_one(&module)?;
+                continue;
+            };
+            if provision::needs_core(&m) {
+                continue;
+            }
+            if provision::provides_anything(&m) {
+                provision::provision(&local, &m, &[], &mut |_| Ok(()))
+                    .map_err(|e| format!("{module}: {e}"))?;
+            }
+            self.compose.up_one(&module)?;
+        }
+        self.compose.sync_routes()
+    }
+    /// Each module that needs the core, in order, provisioned by the real
+    /// host as an update's apply does, then up; then every route.
+    fn provision(&self) -> Result<(), CallError> {
+        let host = crate::service::assemble(&self.paths).map_err(CallError::Failed)?;
+        let order = self.compose.order().map_err(CallError::Failed)?;
+        for module in order {
+            let needs = Compose::manifest(&self.compose, &module)
+                .map_err(CallError::Failed)?
+                .is_some_and(|m| crate::modules::provision::needs_core(&m));
+            if needs {
+                host.provision(&module)
+                    .map_err(|e| call_error(format!("{module}: {e}")))?;
+                self.compose.up_one(&module).map_err(CallError::Failed)?;
+            }
+        }
+        self.compose.sync_routes().map_err(CallError::Failed)
     }
     fn internal_certificate(&self) -> bool {
         self.paths.internal_certificate().exists()

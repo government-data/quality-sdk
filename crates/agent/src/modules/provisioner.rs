@@ -58,6 +58,20 @@ impl Provisioner {
     }
 }
 
+impl Provisioner {
+    /// The last non-empty `key` of the core's `.env`.
+    fn core_env(&self, key: &str) -> Result<String, String> {
+        let env = self.paths.install_dir().join("quality-data/.env");
+        let text = std::fs::read_to_string(&env).map_err(|e| format!("{}: {e}", env.display()))?;
+        let prefix = format!("{key}=");
+        text.lines()
+            .filter_map(|l| l.trim().strip_prefix(prefix.as_str()))
+            .map(|v| v.trim().trim_matches('"').to_string())
+            .rfind(|v| !v.is_empty())
+            .ok_or_else(|| format!("{}: no {key}", env.display()))
+    }
+}
+
 impl Provision for Provisioner {
     fn features(&self) -> Result<Features, String> {
         self.api()?.features()
@@ -135,13 +149,17 @@ impl Provision for Provisioner {
     /// `POSTGRES_SERVER_NAME` of the core's `.env`: the alias PostgreSQL
     /// has on `data-quality-db`, and the name in its certificate.
     fn database_host(&self) -> Result<String, String> {
-        let env = self.paths.install_dir().join("quality-data/.env");
-        let text = std::fs::read_to_string(&env).map_err(|e| format!("{}: {e}", env.display()))?;
-        text.lines()
-            .filter_map(|l| l.trim().strip_prefix("POSTGRES_SERVER_NAME="))
-            .map(|v| v.trim().trim_matches('"').to_string())
-            .rfind(|v| !v.is_empty())
-            .ok_or_else(|| format!("{}: no POSTGRES_SERVER_NAME", env.display()))
+        self.core_env("POSTGRES_SERVER_NAME")
+    }
+    /// From the core's `.env`, which the installer wrote: its
+    /// `INTERNAL_DOMAIN` (the master's machine name) and `QD_MACHINE_DIR`.
+    fn core_values(&self) -> Result<Vec<(&'static str, String)>, String> {
+        let name = self.core_env("INTERNAL_DOMAIN")?;
+        Ok(vec![
+            ("QD_CORE_NAME", name.clone()),
+            ("QD_CORE_URL", format!("https://{name}/api")),
+            ("QD_MACHINE_DIR", self.core_env("QD_MACHINE_DIR")?),
+        ])
     }
     fn create_database(&self, role: &str, password: &Secret, dbs: &[String]) -> Result<(), String> {
         self.postgres.create_module(role, password, dbs)
@@ -237,6 +255,23 @@ mod tests {
         )
         .unwrap();
         assert_eq!(p.database_host().unwrap(), "app.qs-test.internal");
+        assert!(p.core_values().unwrap_err().contains("no INTERNAL_DOMAIN"));
+        std::fs::write(
+            &env,
+            "INTERNAL_DOMAIN=qd-master\nQD_MACHINE_DIR=/opt/quality-data/quality-data/machine\n",
+        )
+        .unwrap();
+        assert_eq!(
+            p.core_values().unwrap(),
+            [
+                ("QD_CORE_NAME", "qd-master".to_string()),
+                ("QD_CORE_URL", "https://qd-master/api".to_string()),
+                (
+                    "QD_MACHINE_DIR",
+                    "/opt/quality-data/quality-data/machine".to_string()
+                ),
+            ]
+        );
         std::fs::write(&env, "POSTGRES_SERVER_NAME=\n").unwrap();
         assert!(p
             .database_host()

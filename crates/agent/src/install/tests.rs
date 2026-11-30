@@ -110,6 +110,9 @@ impl Installer for Fake {
     fn start(&self) -> Result<(), String> {
         self.call("start", "")
     }
+    fn provision(&self) -> Result<(), CallError> {
+        self.api_call("provision", "")
+    }
     fn internal_certificate(&self) -> bool {
         self.certificate.get()
     }
@@ -194,7 +197,13 @@ fn a_fresh_install_stops_after_prepare_then_goes_to_the_end() {
     );
     assert_eq!(
         fake.calls(),
-        ["start ", "healthy 1.0.0", "tell_modules ", "report 1.0.0"]
+        [
+            "start ",
+            "provision ",
+            "healthy 1.0.0",
+            "tell_modules ",
+            "report 1.0.0"
+        ]
     );
     assert!(!files.progress.exists() && files.installed.exists());
     std::fs::remove_dir_all(dir).unwrap();
@@ -214,7 +223,7 @@ fn without_the_internal_certificate_it_stops_after_the_start_and_resumes() {
     assert_eq!(fake.calls().last().unwrap(), "start ");
     assert_eq!(
         Progress::load(&files.progress).unwrap().unwrap().step,
-        Step::Verify
+        Step::Provision
     );
     // Run again before it is issued: it stops in the same place, doing nothing.
     assert!(matches!(
@@ -229,20 +238,26 @@ fn without_the_internal_certificate_it_stops_after_the_start_and_resumes() {
     ));
     assert_eq!(
         fake.calls(),
-        ["healthy 1.0.0", "tell_modules ", "report 1.0.0"]
+        [
+            "provision ",
+            "healthy 1.0.0",
+            "tell_modules ",
+            "report 1.0.0"
+        ]
     );
     std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
 fn a_failure_or_a_crash_at_any_step_says_where_and_a_second_run_resumes_there() {
-    let resumed: [(&str, &str, &[&str]); 9] = [
+    let resumed: [(&str, &str, &[&str]); 10] = [
         ("choose", "choose", &PREPARE),
         ("download", "prepare", &PREPARE),
         ("pull", "prepare", &PREPARE),
         ("put_package", "prepare", &PREPARE),
         ("put_version", "prepare", &PREPARE),
         ("start", "start", &["start "]),
+        ("provision", "provision", &["provision "]),
         ("healthy", "verify", &["healthy 1.0.0"]),
         ("tell_modules", "verify", &["healthy 1.0.0"]),
         ("report", "", &[]),
@@ -403,7 +418,10 @@ fn a_wrong_answer_fails_at_once() {
     fake.wrong_version = true;
     let err = install(&fake, &files, None).unwrap_err();
     assert!(err.contains("2.0.0 answers, not 1.0.0"), "{err}");
-    assert_eq!(fake.calls(), ["healthy 1.0.0", "report_failed 1.0.0"]);
+    assert_eq!(
+        fake.calls(),
+        ["provision ", "healthy 1.0.0", "report_failed 1.0.0"]
+    );
     std::fs::remove_dir_all(dir).unwrap();
     // Nor an HTTP error answer (or any failure that is not "no answer").
     let (fake, files, dir) = at_verify("http");

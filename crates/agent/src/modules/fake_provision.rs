@@ -139,6 +139,16 @@ impl Provision for FakeProvision {
     fn database_host(&self) -> Result<String, String> {
         Ok("app.qs-test.internal".into())
     }
+    fn core_values(&self) -> Result<Vec<(&'static str, String)>, String> {
+        Ok(vec![
+            ("QD_CORE_NAME", "qd-master".into()),
+            ("QD_CORE_URL", "https://qd-master/api".into()),
+            (
+                "QD_MACHINE_DIR",
+                "/opt/quality-data/quality-data/machine".into(),
+            ),
+        ])
+    }
     fn create_database(&self, role: &str, password: &Secret, dbs: &[String]) -> Result<(), String> {
         self.note(format!(
             "create_database {role} {} {}",
