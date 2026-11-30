@@ -18,7 +18,7 @@ const BI: &str = "requires: { capabilities: [{ name: sql-query, version: 1, prot
     data: { databases: [{ name: bi, create: true }] }\n\
     permissions: { actions: [{ name: 'bi:Author', description: { en: Author, es: Autor } }] }\n";
 const TRINO: &str = "provides: { capabilities: [{ name: sql-query, version: 1, protocols: [q], \
-    properties: { token-audience: trino } }] }\n";
+    properties: { token-audience: trino, endpoint: 'https://trino.{core}' } }] }\n";
 const ALL: [&str; 4] = [
     "module-clients",
     "menu-requires",
@@ -68,6 +68,9 @@ fn add_provides_secrets_database_and_clients_before_the_module_starts() {
             "QD_OIDC_HOST=qd.example",
             "QD_OIDC_PEOPLE_CLIENT_ID=bi",
             "QD_OIDC_MACHINE_CLIENT_ID=bi-machine",
+            "QD_CAP_SQL_QUERY_URL=https://trino.qd-master",
+            "QD_CAP_SQL_QUERY_HOST=trino.qd-master",
+            "QD_CAP_SQL_QUERY_AUDIENCE=trino",
         ]
     );
     // Its copy of the machine's certificate belongs to secrets.uid.
@@ -291,7 +294,7 @@ fn the_core_gets_its_secrets_alone_without_a_machine_copy_or_a_qd_line() {
     assert!(provision::provides_anything(&core));
     let p = FakeProvision::default();
     for _ in 0..2 {
-        provision::provision(&p, &core, &[], &mut |_| Ok(())).unwrap();
+        provision::provision(&p, &core, &[], &[], &mut |_| Ok(())).unwrap();
     }
     assert!(p.secret_of(crate::CORE, "k").is_some());
     assert!(p.machine.borrow().is_empty());
@@ -320,7 +323,7 @@ fn a_new_version_gets_its_new_needs_and_twice_is_once() {
     let p = &f.provision;
     p.notes.borrow_mut().clear();
     for _ in 0..2 {
-        provision::provision(p, &next, &["trino".into()], &mut |_| Ok(())).unwrap();
+        provision::provision(p, &next, &["trino".into()], &[], &mut |_| Ok(())).unwrap();
     }
     let secrets = p.secrets.borrow().clone();
     for (k, v) in &before {

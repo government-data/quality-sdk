@@ -81,7 +81,12 @@ impl Installer for Adapters {
     fn start(&self) -> Result<(), String> {
         use crate::modules::provision;
         let local = crate::modules::provisioner::Provisioner::new(&self.paths, None, &self.helper);
-        for module in self.compose.order()? {
+        let order = self.compose.order()?;
+        let mut manifests = Vec::new();
+        for module in &order {
+            manifests.extend(Compose::manifest(&self.compose, module)?);
+        }
+        for module in order {
             let Some(m) = Compose::manifest(&self.compose, &module)? else {
                 self.compose.up_one(&module)?;
                 continue;
@@ -90,7 +95,8 @@ impl Installer for Adapters {
                 continue;
             }
             if provision::provides_anything(&m) {
-                provision::provision(&local, &m, &[], &mut |_| Ok(()))
+                let consumed = crate::modules::endpoints::consumed(&m, &manifests);
+                provision::provision(&local, &m, &[], &consumed, &mut |_| Ok(()))
                     .map_err(|e| format!("{module}: {e}"))?;
             }
             self.compose.up_one(&module)?;

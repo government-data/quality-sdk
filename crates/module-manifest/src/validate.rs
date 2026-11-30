@@ -149,6 +149,9 @@ impl Manifest {
                 check_protocol(&what, p)?;
             }
             check_unique(&what, c.protocols.iter().map(String::as_str))?;
+            if let Some(e) = c.properties.get(crate::ENDPOINT) {
+                crate::endpoint::check(&what, e)?;
+            }
             if let Some(h) = &c.hold {
                 if duration_secs(&h.ttl).is_none() {
                     return Err(invalid(format!(
