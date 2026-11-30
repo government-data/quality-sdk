@@ -32,6 +32,10 @@ impl Features {
     pub const ROLE_SECRETS: &'static str = "role-secrets";
     /// `GET /updater/v1/removal/{module}` (decision 0015).
     pub const MODULE_REMOVAL: &'static str = "module-removal";
+    /// `PUT /updater/v1/modules/{module}/lake-stores` (decision 0019).
+    pub const LAKE_STORES: &'static str = "lake-stores";
+    /// `GET /updater/v1/lake` (decision 0019, Open 1).
+    pub const LAKE_VALUES: &'static str = "lake-values";
 
     pub fn has(&self, feature: &str) -> bool {
         self.0.contains(feature)

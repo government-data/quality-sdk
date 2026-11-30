@@ -250,7 +250,7 @@ impl Host for AgentHost {
             return Ok(());
         }
         let p = self.adapters.provision.as_ref();
-        if m.oidc.is_some() || m.permissions.is_some() {
+        if m.oidc.is_some() || m.permissions.is_some() || m.stores().next().is_some() {
             provision::check_features(&m, &p.features()?)?;
         }
         if !provision::provides_anything(&m) {

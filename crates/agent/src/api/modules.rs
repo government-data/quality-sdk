@@ -128,6 +128,40 @@ impl UpdaterApi {
             .map_err(|e| format!("PUT {}{path}: its answer does not read: {e}", super::PREFIX))
     }
 
+    /// `PUT /updater/v1/modules/{module}/lake-stores` (decision 0019): each
+    /// store made with its keys; the answer says what became of each.
+    pub fn put_lake_stores(
+        &self,
+        module: &str,
+        stores: &std::collections::BTreeMap<String, crate::modules::lake::StoreKeys>,
+    ) -> Result<Vec<crate::modules::lake::StoreAnswer>, String> {
+        #[derive(serde::Deserialize)]
+        struct Answer {
+            stores: Vec<crate::modules::lake::StoreAnswer>,
+        }
+        let path = format!("/modules/{}/lake-stores", segment(module)?);
+        let body = serde_json::json!({ "stores": stores });
+        let answer = self.call("PUT", &path, Some(&body))?;
+        serde_json::from_value::<Answer>(answer)
+            .map(|a| a.stores)
+            .map_err(|e| format!("PUT {}{path}: its answer does not read: {e}", super::PREFIX))
+    }
+
+    /// `GET /updater/v1/lake` (decision 0019, Open 1): the main lake's
+    /// values, none before a lake machine is approved.
+    pub fn lake_values(
+        &self,
+    ) -> Result<Option<std::collections::BTreeMap<String, String>>, String> {
+        #[derive(serde::Deserialize)]
+        struct Answer {
+            values: Option<std::collections::BTreeMap<String, String>>,
+        }
+        let answer = self.call("GET", "/lake", None)?;
+        serde_json::from_value::<Answer>(answer)
+            .map(|a| a.values)
+            .map_err(|e| format!("GET {}/lake: its answer does not read: {e}", super::PREFIX))
+    }
+
     /// `POST /updater/v1/modules/{module}/clients/disable`: no code, no
     /// token, refresh tokens revoked.
     pub fn disable_clients(&self, module: &str) -> Result<(), String> {

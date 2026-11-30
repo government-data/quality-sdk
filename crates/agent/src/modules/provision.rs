@@ -70,6 +70,16 @@ pub trait Provision {
     ) -> Result<(), String>;
     fn database_login(&self, role: &str, login: bool) -> Result<(), String>;
     fn put_clients(&self, module: &str, clients: &Clients) -> Result<ClientsAnswer, String>;
+    /// `PUT /updater/v1/modules/{module}/lake-stores` (decision 0019).
+    fn put_lake_stores(
+        &self,
+        module: &str,
+        stores: &std::collections::BTreeMap<String, super::lake::StoreKeys>,
+    ) -> Result<Vec<super::lake::StoreAnswer>, String>;
+    /// `GET /updater/v1/lake`: the main lake's values, waited for a while
+    /// when no lake machine is approved yet (decision 0019, Open 1); none
+    /// after that while.
+    fn lake_values(&self) -> Result<Option<std::collections::BTreeMap<String, String>>, String>;
     fn disable_clients(&self, module: &str) -> Result<(), String>;
     /// Record an event in the core's audit chain, or keep it for later.
     fn audit(&self, event: &AuditEvent);
@@ -107,14 +117,20 @@ pub struct Progress {
 
 /// Whether a manifest asks for anything the agent provides.
 pub fn provides_anything(m: &Manifest) -> bool {
-    m.oidc.is_some() || !m.secrets.generate.is_empty() || m.database_role().is_some()
+    m.oidc.is_some()
+        || !m.secrets.generate.is_empty()
+        || m.database_role().is_some()
+        || super::lake::requires_lake(m)
 }
 
 /// Whether provisioning `m` needs the core answering: OIDC clients, a
 /// database role (on the core's PostgreSQL) or permissions. On a first
 /// install such a module starts only once the updater certificate exists.
 pub fn needs_core(m: &Manifest) -> bool {
-    m.oidc.is_some() || m.database_role().is_some() || m.permissions.is_some()
+    m.oidc.is_some()
+        || m.database_role().is_some()
+        || m.permissions.is_some()
+        || super::lake::requires_lake(m)
 }
 
 /// The core's features a manifest needs, refused with the reason when
@@ -127,6 +143,11 @@ pub fn check_features(m: &Manifest, features: &Features) -> Result<(), String> {
             m.permissions.is_some(),
             Features::MODULE_PERMISSIONS,
             "permissions",
+        ),
+        (
+            m.stores().next().is_some(),
+            Features::LAKE_STORES,
+            "lake stores",
         ),
     ];
     for (uses, feature, what) in need {
@@ -291,6 +312,9 @@ pub fn provision(
         }
     }
     env.extend(endpoints.iter().map(|(k, v)| (k.as_str(), v.clone())));
+    save("lake")?;
+    let lake = super::lake::lake_env(p, m)?;
+    env.extend(lake.iter().map(|(k, v)| (k.as_str(), v.clone())));
     save("env")?;
     p.write_env(&m.name, &env)
 }
