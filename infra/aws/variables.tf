@@ -25,7 +25,9 @@ variable "modules" {
     engine-trino, the job runner and rules service) and query-trino's
     trino and proxy (the workers; the same digests as engine-trino's,
     decision 0011). The orchestrator's one image is orchestrator, its
-    server.
+    server. observability builds no image: grafana, loki, mimir, alloy and
+    gate (Traefik, the core's digest) are all mirrored (decision 0019), so
+    it has no module_publishers entry.
   EOT
   type        = map(list(string))
   default = {
@@ -36,6 +38,7 @@ variable "modules" {
     docs           = ["web"]
     "lake-rustfs"  = ["rustfs", "gate", "admin"]
     "bi-superset"  = ["superset", "valkey"]
+    observability  = ["grafana", "loki", "mimir", "alloy", "gate"]
   }
   validation {
     condition     = !contains(keys(var.modules), "tools")
