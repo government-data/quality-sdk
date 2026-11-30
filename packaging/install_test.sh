@@ -146,6 +146,9 @@ refused() { # refused NAME TEXT ARGS...: exit 2, saying TEXT
   run "${ARGS[@]}" "${@:3}"
   check "$1" bash -c "test $rc = 2 && grep -q -- '$2' '$WORK/out'"
 }
+refused "a --machine-name equal to --domain (any case) is refused" "is the app domain" \
+  --machine-name QUALITY.example
+check "  ... before anything is laid out" bash -c "! test -e '$ROOT/etc/quality-data'"
 refused "a --tls-mode other than file or acme is refused" "file or acme" --tls-mode both
 refused "--tls-mode acme without --acme-email: refused" "needs --acme-email" --tls-mode acme
 refused "an --acme-email that is not an address is refused" "not an e-mail" --tls-mode acme --acme-email admin
@@ -460,6 +463,8 @@ code_refused "--code with another --bucket: refused" "differs from the code" --b
 code_refused "--code with another --region: refused" "differs from the code" --region us-east-1
 code_refused "--code and an index key that is not the code's: refused" "not the index key" \
   --index-key "$WORK/index-key.pem"
+code_refused "--code with a --machine-name equal to the code's domain: refused" "is the app domain" \
+  --machine-name code.example
 CARGS[1]=qdc1-bad
 code_refused "a code the agent refuses: refused" "not an installation code"
 new_root code-other

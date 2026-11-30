@@ -151,6 +151,11 @@ for k in installation bucket trust-anchor-arn profile-arn role-arn domain machin
   [[ -n "${A[$k]:-}" ]] || die "--$k is required (--help)"
 done
 [[ "${A[channel]}" =~ ^(stable|patch)$ ]] || die "--channel is stable or patch"
+# The app domain and the machine name are different names: the modules map
+# both to the host (two extra_hosts entries of one name are refused), and
+# the public and internal routers would share one Host.
+[[ "${A[domain],,}" != "${A[machine-name],,}" ]] ||
+  die "--machine-name ${A[machine-name]} is the app domain (--domain or the code's): give this server's own machine name"
 # This server's address, which the joined machines resolve its names to
 # (core ruling 106): an IPv4 or IPv6 address, no name.
 if [[ -n "${A[address]:-}" ]]; then
