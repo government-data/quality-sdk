@@ -148,6 +148,7 @@ impl Compose for FakeCompose {
                 files: Vec::new(),
                 env: BTreeMap::new(),
                 uid: 0,
+                every_machine: false,
             })
             .collect()
     }

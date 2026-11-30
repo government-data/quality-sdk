@@ -141,8 +141,9 @@ pub const ENDPOINT_AGENT: &str = "0.21.3";
 
 /// The first agent version that issues a module's lake store keys, sends
 /// them to the core and writes `QD_LAKE_GATE` and `QD_LAKE_STORE_*`
-/// (decision 0019 point 4): an older agent refuses `stores`.
-pub const STORES_AGENT: &str = "0.22.0";
+/// (decision 0019 point 4): an older agent refuses `stores` or, from 0.22.0
+/// on, reads it without making the stores.
+pub const STORES_AGENT: &str = "0.23.0";
 
 /// The first agent version that tells the core `topology.every_machine`
 /// (decision 0019 point 5): an older agent refuses the key.

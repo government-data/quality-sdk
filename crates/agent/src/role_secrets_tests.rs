@@ -20,6 +20,7 @@ fn told(name: &str) -> ModuleRole {
         files: Vec::new(),
         env: BTreeMap::new(),
         uid: 0,
+        every_machine: false,
     }
 }
 

@@ -72,6 +72,32 @@ pub struct InstalledModule {
     /// by the host, which reads the schemas from the package.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub events: Option<crate::module_events::ModuleEvents>,
+    /// Its hosts of the internal domain (decision 0019 point 6; absent:
+    /// none; an older core ignores it, and the route file still has them).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub internal_hosts: Vec<InternalHost>,
+    /// The capabilities it provides with their versions and properties
+    /// (decision 0019 point 6: where the core reads the machines' series;
+    /// absent: none).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub capabilities: Vec<Capability>,
+}
+
+/// One of a module's `internal_hosts`, as the core is told it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct InternalHost {
+    pub prefix: String,
+    pub service: String,
+    pub port: u16,
+}
+
+/// A capability a module provides, as the core is told it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Capability {
+    pub name: String,
+    pub version: u32,
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub properties: std::collections::BTreeMap<String, serde_json::Value>,
 }
 
 /// A module's menu entry as `PUT /updater/v1/modules` names it: its label
@@ -148,6 +174,28 @@ impl InstalledModule {
                 .unwrap_or_default(),
             roles: Vec::new(),
             events: None,
+            internal_hosts: manifest
+                .map(|m| {
+                    (m.internal_hosts.iter())
+                        .map(|h| InternalHost {
+                            prefix: h.prefix.clone(),
+                            service: h.service.clone(),
+                            port: h.port,
+                        })
+                        .collect()
+                })
+                .unwrap_or_default(),
+            capabilities: manifest
+                .map(|m| {
+                    (m.provides.capabilities.iter())
+                        .map(|c| Capability {
+                            name: c.name.clone(),
+                            version: c.version,
+                            properties: c.properties.clone(),
+                        })
+                        .collect()
+                })
+                .unwrap_or_default(),
         }
     }
 }

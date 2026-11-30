@@ -23,7 +23,7 @@
 
 use std::path::Path;
 
-use module_manifest::{Auth, Manifest, Route};
+use module_manifest::{Auth, InternalHost, Manifest, Route};
 
 /// A module's route file's name.
 pub fn file_name(module: &str) -> String {
@@ -100,6 +100,49 @@ fn internal_parts(module: &str, name: &str) -> (String, String) {
     (router, middlewares)
 }
 
+/// The TCP routers of a module's `internal_hosts` (decision 0019 point 6):
+/// `HostSNI(<prefix>.<INTERNAL_DOMAIN>)` on `websecure`, passed through
+/// as TLS to `<service>:<port>`, which terminates it; empty without hosts.
+pub fn tcp_part(module: &str, hosts: &[InternalHost]) -> String {
+    if hosts.is_empty() {
+        return String::new();
+    }
+    let mut routers = String::new();
+    let mut services = String::new();
+    for h in hosts {
+        let name = format!("module-{module}-{}", h.prefix);
+        routers.push_str(&format!(
+            r#"    {name}:
+      rule: "HostSNI(`{prefix}.{{{{ env "INTERNAL_DOMAIN" | default "internal.localhost" }}}}`)"
+      entryPoints: [websecure]
+      tls:
+        passthrough: true
+      service: {name}
+"#,
+            prefix = h.prefix
+        ));
+        services.push_str(&format!(
+            r#"    {name}:
+      loadBalancer:
+        servers:
+          - address: "{module}-{service}:{port}"
+"#,
+            service = h.service,
+            port = h.port
+        ));
+    }
+    format!("tcp:\n  routers:\n{routers}  services:\n{services}")
+}
+
+/// The file of a module with internal hosts and no route.
+fn tcp_only(module: &str, hosts: &[InternalHost]) -> String {
+    format!(
+        "# Written by quality-data-agent from the module {module:?}'s manifest\n\
+         # (module.yaml); rewritten after every start, removed with the module.\n{}",
+        tcp_part(module, hosts)
+    )
+}
+
 /// Write the route of every module of `installed` whose manifest has one
 /// into `dir`, and remove every other module's route file there. A route
 /// `via: gate` is [`crate::gate_routes`]'s: its file is kept as it is.
@@ -107,16 +150,19 @@ pub fn sync(dir: &Path, installed: &[(String, Option<Manifest>)]) -> Result<(), 
     let mut keep = Vec::new();
     for (module, manifest) in installed {
         let Some(m) = manifest else { continue };
-        let Some(route) = &m.route else { continue };
+        let Some(route) = &m.route else {
+            if !m.internal_hosts.is_empty() {
+                write(dir, module, &tcp_only(module, &m.internal_hosts))?;
+                keep.push(file_name(module));
+            }
+            continue;
+        };
         if route.via_gate() {
             keep.push(file_name(module));
             continue;
         }
-        write(
-            dir,
-            module,
-            &render(module, route, m.auth, called_inside(m)),
-        )?;
+        let text = render(module, route, m.auth, called_inside(m));
+        write(dir, module, &(text + &tcp_part(module, &m.internal_hosts)))?;
         keep.push(file_name(module));
     }
     let entries = match std::fs::read_dir(dir) {

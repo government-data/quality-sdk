@@ -264,3 +264,26 @@ fn a_role_carries_the_image_values_compose_reads() {
     );
     assert!(derive("lake-rustfs", &m, COMPOSE, &tagged, &Fake::default()).is_empty());
 }
+
+#[test]
+fn every_machine_is_told_as_one_more_role_marked_so() {
+    let m = Manifest::parse(
+        "name: lake-rustfs\nversion: 0.2.1\ntopology:\n  roles:\n    \
+         - { name: lake, services: [rustfs], strategy: all }\n  every_machine: { services: [gate] }\n",
+    )
+    .unwrap();
+    let roles = derive("lake-rustfs", &m, COMPOSE, &env(), &Fake::default());
+    let told: Vec<_> = roles
+        .iter()
+        .map(|r| (r.name.as_str(), r.every_machine))
+        .collect();
+    assert_eq!(told, [("lake", false), (EVERY_MACHINE_ROLE, true)]);
+    assert_eq!(roles[1].services, ["gate"]);
+    assert_eq!(roles[1].strategy, "all");
+    let wire = serde_json::to_value(&roles[0]).unwrap();
+    assert!(wire.get("every_machine").is_none(), "left out when false");
+    assert_eq!(
+        serde_json::to_value(&roles[1]).unwrap()["every_machine"],
+        true
+    );
+}
