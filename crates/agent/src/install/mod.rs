@@ -211,7 +211,7 @@ fn prepare(i: &dyn Installer, o: &Offer) -> Result<(), String> {
     for (module, package) in &downloaded {
         i.put_package(module, package)?;
     }
-    let order: Vec<String> = order.into_iter().map(|p| p.module).collect();
+    let order = crate::start_order::packages_core_first(&order);
     i.put_version(&o.version, &o.modules, &order)
 }
 

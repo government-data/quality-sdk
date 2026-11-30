@@ -19,12 +19,12 @@ use std::io::Write;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
+use crate::CORE;
+
 /// The files copied, with their modes.
 pub const FILES: [(&str, u32); 2] = [("ca.crt", 0o444), ("machine.pem", 0o400)];
 /// The copy's folder's name in a module's folder.
 pub const DIR: &str = "machine";
-/// The core's own module, whose folder holds the source.
-const CORE: &str = "quality-data";
 
 /// The modules' copies under `/opt/quality-data`.
 #[derive(Debug, Clone)]

@@ -10,9 +10,7 @@ use crate::module_secrets::ModuleSecrets;
 use crate::modules::provision::provides_anything;
 use crate::modules::provisioner::Provisioner;
 use crate::paths::Paths;
-
-/// The core's own folder: not a module the agent provisions.
-const CORE: &str = "quality-data";
+use crate::CORE;
 
 /// One line per module; an error naming every module that failed.
 pub fn sync(paths: &Paths) -> Result<Vec<String>, String> {

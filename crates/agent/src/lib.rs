@@ -39,5 +39,10 @@ pub mod role_files;
 pub mod role_secrets;
 pub mod routes;
 pub mod service;
+pub mod start_order;
 pub mod status;
 pub mod update;
+
+/// The core's own module: the installation itself, never removed, never
+/// provisioned a machine copy, and started before every other module.
+pub const CORE: &str = "quality-data";

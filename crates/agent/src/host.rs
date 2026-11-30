@@ -231,6 +231,8 @@ impl Host for AgentHost {
     }
     fn put_version(&self, version: &str, modules: &Modules) -> Result<(), String> {
         let order = std::mem::take(&mut *self.put_order.borrow_mut());
+        let compose = &self.adapters.compose;
+        let order = crate::start_order::manifests_core_first(order, |m| compose.manifest(m))?;
         self.modules_untold.set(true);
         self.adapters.compose.put_version(version, modules, &order)
     }

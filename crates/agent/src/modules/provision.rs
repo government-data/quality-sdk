@@ -232,7 +232,8 @@ pub fn gets(m: &Manifest, audiences: &[String]) -> Vec<String> {
 }
 
 /// Steps 4 to 6 of point 7 for `m`, each saved in `progress` before it
-/// runs (`save`); `audiences` from [`audiences`].
+/// runs (`save`); `audiences` from [`audiences`]. The core
+/// ([`crate::CORE`]) gets only its secret files.
 pub fn provision(
     p: &dyn Provision,
     m: &Manifest,
@@ -243,6 +244,12 @@ pub fn provision(
     save("secrets")?;
     for g in &m.secrets.generate {
         p.ensure_secret(&m.name, &g.name, g.content(), uid)?;
+    }
+    // The core's own `.env` is the installer's, and its `QD_MACHINE_DIR`
+    // is the source every module's copy is made from (decision 0013,
+    // ruling C1): it gets its secrets alone, no copy and no `QD_*` line.
+    if m.name == crate::CORE {
+        return Ok(());
     }
     let mut env: Vec<(&str, String)> = Vec::new();
     if provides_anything(m) {

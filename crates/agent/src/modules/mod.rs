@@ -29,6 +29,8 @@ use module_manifest::{lost_on_removal, unmet, Manifest};
 use updater::engine::{Installed, Offer, OfferedPackage};
 use updater::state::Modules;
 
+use crate::CORE;
+
 pub mod adapters;
 pub mod provision;
 pub mod provisioner;
@@ -38,9 +40,6 @@ pub mod removal;
 pub mod rotate;
 
 pub use provision::{Progress, Provision};
-
-/// The module the core is: never removed.
-const CORE: &str = "quality-data";
 
 /// What `add` and `remove` act on.
 pub trait ModuleHost {
