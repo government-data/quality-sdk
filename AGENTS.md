@@ -130,6 +130,16 @@ cargo test -p <crate> --locked
   ruleset that requires their CI). Never merge with checks failing or
   pending, never bypass a ruleset, never push to `main`.
 - Tags, releases, `qsdk publish` and `terraform apply` stay a person's.
+- **Versions change only in a release pull request** (the user's ruling
+  of 2026-11-30), in every repository: a change does not touch
+  `version.txt`, a crate's or the agent's `version` in `Cargo.toml`, or a
+  module's `version` in `module.yaml`. Many changes in parallel all
+  edited that one line, so each merge left the others in conflict and two
+  versions shipped under one number. Right before a tag, one pull request
+  named "Release X.Y.Z" sets the version to the tag's; the tag must match
+  it. A constant that names the version a change needs (such as
+  `ROLE_BACKUP_AGENT`) names the next release's version, and that release
+  pull request checks it.
 
 ## Documentation with the code
 
