@@ -116,6 +116,18 @@ cargo clippy -p <crate> --all-targets --locked -- -D warnings
 cargo test -p <crate> --locked
 ```
 
+## Pull requests
+
+- **Every pull request targets `main`; never stack one on another's
+  branch.** Squash-merging a stacked pull request lands it in its base
+  branch, not in `main`. In the organisation's repositories a person
+  merges by hand (`docs`, `superset`, `rustfs`, `trino`, `grafana`,
+  `.github`), so a stack there leaves `main` behind without anyone
+  noticing. If a change depends on another, open it once the other has
+  landed, or rebase it onto `main` then.
+- `core` and `sdk` merge through the merge queue
+  (`gh pr merge --auto --squash`) once checks pass.
+
 ## Documentation with the code
 
 - Update the decision's **Implementation** section in the same commit that
