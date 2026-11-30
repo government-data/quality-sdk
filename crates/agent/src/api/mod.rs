@@ -10,7 +10,7 @@
 //! | `GET /updater/v1/orders` | `orders` (no answer: approval and no request) |
 //! | `PUT /updater/v1/maintenance` | `maintenance` |
 //! | `GET /updater/v1/drain?horizon_secs=N` | `drain` |
-//! | `GET /updater/v1/version` | the version part of `healthy`; its `features` (decision 0009) |
+//! | `GET /updater/v1/version` | the version part of `healthy`; its `features` (decision 0009); whether it holds a registry token (decision 0021) |
 //! | `PUT /updater/v1/modules` | which modules are installed (after a start, and when the agent starts) |
 //! | `POST /updater/v1/request` | "Update now" for a person on the server (`update`, decision 0007) |
 //! | `PUT /updater/v1/registry` | the registry's token for the clusters ([`crate::registry`], decision 0013) |
@@ -139,6 +139,13 @@ impl crate::registry::TokenSink for UpdaterApi {
             "expires_at": t.expires_at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
         });
         self.call("PUT", "/registry", Some(&body)).map(|_| ())
+    }
+
+    /// `GET /updater/v1/version`'s `registry_token`; a core that predates
+    /// it does not say.
+    fn holds_token(&self) -> Result<Option<bool>, String> {
+        let v = self.call("GET", "/version", None)?;
+        Ok(v["registry_token"].as_bool())
     }
 }
 

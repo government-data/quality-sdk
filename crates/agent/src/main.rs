@@ -304,10 +304,15 @@ fn run(paths: &Paths, every: Duration, once: bool) -> ExitCode {
     // quality-data the installed modules until it has heard them (at start,
     // and again after a failure), and send the audit events it has not
     // taken yet; hand the clusters' registry token when due, and at once
-    // after quality-data was told the modules anew (decision 0013).
+    // after quality-data was told the modules anew (decision 0013); when it
+    // lost the token handed (its API restarted), tell the modules and hand
+    // the token again in this round (decision 0021).
     let supply = agent::registry::Supply::default();
     let mut before = || {
         agent::service::renew(&renewer, chrono::Utc::now());
+        if agent::service::registry_lost(&supply, &registry, chrono::Utc::now()) {
+            host.tell_again();
+        }
         host.tell_modules_if_untold();
         if host.take_told() {
             supply.again_now();

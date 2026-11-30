@@ -156,6 +156,13 @@ impl AgentHost {
         }
     }
 
+    /// Tell quality-data the installed modules again at the next
+    /// [`AgentHost::tell_modules_if_untold`]: its API restarted and forgot
+    /// what it keeps in memory (decision 0021).
+    pub fn tell_again(&self) {
+        self.modules_untold.set(true);
+    }
+
     /// Whether quality-data was told the installed modules since the last
     /// call (at start, or after a version was put: its API may have
     /// restarted and forgotten what it keeps in memory).
