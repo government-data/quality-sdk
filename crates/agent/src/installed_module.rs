@@ -36,6 +36,9 @@ impl Features {
     pub const LAKE_STORES: &'static str = "lake-stores";
     /// `GET /updater/v1/lake` (decision 0019, Open 1).
     pub const LAKE_VALUES: &'static str = "lake-values";
+    /// `POST /updater/v1/modules/{module}/role-backups` and `GET
+    /// …/role-backups/{id}` (decision 0020).
+    pub const ROLE_BACKUPS: &'static str = "role-backups";
 
     pub fn has(&self, feature: &str) -> bool {
         self.0.contains(feature)

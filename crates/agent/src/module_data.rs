@@ -23,7 +23,10 @@
 //! replica`): the engine goes ahead only if the core says it is in sync,
 //! and a restore leaves that volume as it is. With no replica configured
 //! (decision 0012) the engine names the volume and it is copied, checked
-//! and listed as any other.
+//! and listed as any other. A volume of a service a machine role runs is
+//! never copied here: it lives on the role's machines, which dump it
+//! themselves (decision 0020, [`crate::role_backups`]); the list names
+//! each machine's dump, and a restore leaves it to that machine.
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -53,6 +56,8 @@ pub enum Piece {
         path: String,
         file: String,
     },
+    /// Dumped on a role's machine, restored there by a person.
+    Role(crate::role_backups::RolePiece),
 }
 
 /// The modules' data adapter.
@@ -146,6 +151,8 @@ impl ModuleData {
                     .any(|r| r.module == m.name && r.volume == v.name)
             });
             data.volumes.extend(unreplicated.cloned());
+            // A role's machine dumps its own (decision 0020).
+            data.volumes.retain(|v| !m.role_runs(&v.service));
             for db in &data.databases {
                 if !databases.contains(&db.name) {
                     return Err(format!(
@@ -211,6 +218,23 @@ impl ModuleData {
         })
     }
 
+    /// The role's machines' dumps added to `dir`'s [`LIST`].
+    pub fn list_role_pieces(
+        &self,
+        dir: &Path,
+        pieces: &[crate::role_backups::RolePiece],
+    ) -> Result<(), String> {
+        let list = dir.join(LIST);
+        let what = |e: String| format!("{}: {e}", list.display());
+        let bytes = std::fs::read(&list).map_err(|e| what(e.to_string()))?;
+        let mut all: Vec<Piece> =
+            serde_json::from_slice(&bytes).map_err(|e| what(e.to_string()))?;
+        all.retain(|p| !matches!(p, Piece::Role(_)));
+        all.extend(pieces.iter().cloned().map(Piece::Role));
+        let json = serde_json::to_vec_pretty(&all).map_err(|e| what(e.to_string()))?;
+        std::fs::write(&list, json).map_err(|e| what(e.to_string()))
+    }
+
     /// Every piece [`LIST`] names put back (a backup without one has none).
     pub fn restore(&self, backup: &Path) -> Result<(), String> {
         let list = backup.join(LIST);
@@ -229,6 +253,13 @@ impl ModuleData {
                 } => self
                     .restore_volume(module, service, path, &backup.join(file))
                     .map_err(|e| format!("restoring {module} {path}: {e}"))?,
+                Piece::Role(p) => tracing::warn!(
+                    module = %p.module,
+                    machine = %p.machine,
+                    "a role's volume is restored on its machine: qd-node restore {} {}",
+                    p.module,
+                    p.id
+                ),
                 Piece::Key { module, path, file } => {
                     let bytes = read_file(&backup.join(file))?;
                     let target = self.install.join(module).join(path);

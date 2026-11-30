@@ -17,6 +17,7 @@
 //! | `PUT /updater/v1/modules/{module}/role-secrets` | a module's roles' secrets ([`crate::role_secrets`], decision 0013) |
 //! | a module's clients, purge and audit | [`modules`] (decision 0009) |
 //! | `GET /updater/v1/modules/{module}/gates` | a route `via: gate`'s machine ([`crate::gate_routes`], decision 0009) |
+//! | `POST`/`GET /updater/v1/modules/{module}/role-backups…` | a role's volume dumped on its machines ([`crate::role_backups`], decision 0020) |
 
 use std::time::Duration;
 
@@ -238,6 +239,31 @@ impl Api for UpdaterApi {
             .as_str()
             .map(ReplicaState::parse)
             .ok_or_else(|| format!("GET {PREFIX}{path}: no `state` in its answer"))
+    }
+
+    fn request_role_backup(
+        &self,
+        module: &str,
+        id: &str,
+        volumes: &[crate::role_backups::RoleVolume],
+    ) -> Result<(), String> {
+        let path = format!("/modules/{}/role-backups", modules::segment(module)?);
+        let body = json!({ "id": id, "volumes": volumes });
+        self.call("POST", &path, Some(&body)).map(|_| ())
+    }
+
+    fn role_backup(
+        &self,
+        module: &str,
+        id: &str,
+    ) -> Result<crate::role_backups::RoleBackupAnswer, String> {
+        let ok = |c: char| c.is_ascii_alphanumeric() || "._-".contains(c);
+        if id.is_empty() || !id.chars().all(ok) {
+            return Err(format!("{id:?} cannot name a backup in a call"));
+        }
+        let path = format!("/modules/{}/role-backups/{id}", modules::segment(module)?);
+        let v = self.call("GET", &path, None)?;
+        serde_json::from_value(v).map_err(|e| format!("GET {PREFIX}{path}: {e}"))
     }
 }
 

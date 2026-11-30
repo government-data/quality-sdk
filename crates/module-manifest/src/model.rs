@@ -249,7 +249,9 @@ impl Manifest {
     /// [`crate::STORES_AGENT`] for a requirement's `stores`,
     /// [`crate::EVERY_MACHINE_AGENT`] for `topology.every_machine` and
     /// [`crate::INTERNAL_HOSTS_AGENT`] for `internal_hosts` (decision
-    /// 0019); none for a manifest that uses none of them.
+    /// 0019); [`crate::ROLE_BACKUP_AGENT`] for a critical volume of a
+    /// role's service (decision 0020); none for a manifest that uses none
+    /// of them.
     pub fn agent_needed(&self) -> Option<semver::Version> {
         let module_add = self.oidc.is_some()
             || self.permissions.is_some()
@@ -294,6 +296,10 @@ impl Manifest {
                 .is_some()
                 .then(|| version(crate::EVERY_MACHINE_AGENT)),
             (!self.internal_hosts.is_empty()).then(|| version(crate::INTERNAL_HOSTS_AGENT)),
+            self.role_volumes()
+                .next()
+                .is_some()
+                .then(|| version(crate::ROLE_BACKUP_AGENT)),
         ];
         needed.into_iter().flatten().max()
     }
@@ -309,6 +315,25 @@ impl Manifest {
         self.topology
             .as_ref()
             .and_then(|t| t.every_machine.as_ref())
+    }
+
+    /// Its critical volumes whose service a machine role runs, each with
+    /// that role, once per role that lists the service (decision 0020):
+    /// they are dumped on the role's machines, never on the master.
+    pub fn role_volumes(&self) -> impl Iterator<Item = (&crate::topology::Role, &Volume)> {
+        let roles = self.topology.iter().flat_map(|t| &t.roles);
+        roles.flat_map(move |r| {
+            (self.data.volumes.iter())
+                .filter(move |v| v.critical && r.services.contains(&v.service))
+                .map(move |v| (r, v))
+        })
+    }
+
+    /// Whether a machine role runs `service`, so its volumes live on that
+    /// role's machines (decision 0020).
+    pub fn role_runs(&self, service: &str) -> bool {
+        (self.topology.iter().flat_map(|t| &t.roles))
+            .any(|r| r.services.iter().any(|s| s == service))
     }
 
     /// The audiences its machine client declares (`oidc.machine.audiences`).
