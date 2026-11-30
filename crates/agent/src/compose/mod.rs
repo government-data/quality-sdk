@@ -30,6 +30,7 @@ use updater::state::Modules;
 use crate::command::{Cmd, Runner};
 
 mod health;
+mod hosts;
 mod master;
 mod one;
 mod record;
@@ -194,6 +195,11 @@ pub fn command(install: &Path, module: &str, args: &[&str]) -> Result<Cmd, Strin
         "--env-file".into(),
         dir.join(".env").display().to_string(),
     ];
+    // The other machines' names (decision 0013, amendment of 2026-11-30).
+    if crate::module_hosts::fits(install, module) {
+        let hosts = crate::module_hosts::path(install, module);
+        all.extend(["--file".into(), hosts.display().to_string()]);
+    }
     all.extend(args.iter().map(|a| (*a).to_string()));
     Ok(Cmd::new("docker", all))
 }

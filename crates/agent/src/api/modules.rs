@@ -162,6 +162,24 @@ impl UpdaterApi {
             .map_err(|e| format!("GET {}/lake: its answer does not read: {e}", super::PREFIX))
     }
 
+    /// `GET /updater/v1/machines` (decision 0013, amendment of 2026-11-30):
+    /// every other live machine with its names and address.
+    pub fn machines(&self) -> Result<Vec<crate::module_hosts::Host>, String> {
+        #[derive(serde::Deserialize)]
+        struct Answer {
+            machines: Vec<crate::module_hosts::Host>,
+        }
+        let answer = self.call("GET", "/machines", None)?;
+        serde_json::from_value::<Answer>(answer)
+            .map(|a| a.machines)
+            .map_err(|e| {
+                format!(
+                    "GET {}/machines: its answer does not read: {e}",
+                    super::PREFIX
+                )
+            })
+    }
+
     /// `POST /updater/v1/modules/{module}/clients/disable`: no code, no
     /// token, refresh tokens revoked.
     pub fn disable_clients(&self, module: &str) -> Result<(), String> {
