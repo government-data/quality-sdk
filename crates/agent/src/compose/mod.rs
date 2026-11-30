@@ -6,6 +6,11 @@
 //!   `IMAGE_<NAME>=<repo>@sha256:<digest>` per image (the name upper-cased,
 //!   `-` as `_`); its other lines stay as they are. The package's
 //!   `compose.yml` references `${IMAGE_…}` and stays as signed.
+//! - **Docker's group**: every module's `.env` gets `QD_DOCKER_GID`, the
+//!   group owning the host's Docker socket (decision 0019, ruled
+//!   2026-11-30), for a service that reads the socket without root; a
+//!   module that does not use it ignores it. When the socket cannot be
+//!   read, the line the `.env` has stays.
 //! - **Each module is one Compose project** named after the module (never
 //!   after its directory, so a new version keeps its volumes), run in
 //!   `<module>/current` with its `.env`.
@@ -41,6 +46,8 @@ pub struct DockerCompose {
     pub record: PathBuf,
     /// Where the modules' Traefik routes go ([`crate::routes`]).
     pub routes: PathBuf,
+    /// Docker's socket, whose group is `QD_DOCKER_GID`.
+    pub docker_socket: PathBuf,
     pub runner: Box<dyn Runner>,
     /// How long `up --wait` waits for the healthchecks.
     pub wait_secs: u64,
@@ -82,12 +89,32 @@ fn check_module(module: &str) -> Result<(), String> {
     }
 }
 
+/// The variable naming the group that owns Docker's socket.
+pub const DOCKER_GID: &str = "QD_DOCKER_GID";
+
+/// The group owning `socket`, if it can be read.
+fn docker_gid(socket: &Path) -> Option<u32> {
+    use std::os::unix::fs::MetadataExt;
+    match std::fs::metadata(socket) {
+        Ok(m) => Some(m.gid()),
+        Err(e) => {
+            tracing::warn!("{}: {e}; {DOCKER_GID} is not written", socket.display());
+            None
+        }
+    }
+}
+
 /// `text` (a `.env`) with every `IMAGE_…` line replaced by `images`, in
-/// their order, after the lines it keeps.
-fn with_images(text: &str, images: &[(String, String)]) -> String {
+/// their order, after the lines it keeps; with a `gid`, its
+/// `QD_DOCKER_GID` line replaced by it, before the images.
+fn with_images(text: &str, images: &[(String, String)], gid: Option<u32>) -> String {
+    let gid_line = format!("{DOCKER_GID}=");
     let mut out: Vec<&str> = text
         .lines()
-        .filter(|l| !l.trim_start().starts_with("IMAGE_"))
+        .filter(|l| {
+            let l = l.trim_start();
+            !l.starts_with("IMAGE_") && !(gid.is_some() && l.starts_with(&gid_line))
+        })
         .collect();
     while out.last().is_some_and(|l| l.trim().is_empty()) {
         out.pop();
@@ -95,6 +122,9 @@ fn with_images(text: &str, images: &[(String, String)]) -> String {
     let mut text = out.join("\n");
     if !text.is_empty() {
         text.push('\n');
+    }
+    if let Some(gid) = gid {
+        text.push_str(&format!("{gid_line}{gid}\n"));
     }
     for (k, v) in images {
         text.push_str(&format!("{k}={v}\n"));
@@ -131,6 +161,7 @@ impl DockerCompose {
             install: paths.install_dir().to_path_buf(),
             record: paths.installed_record(),
             routes: paths.routes_dir(),
+            docker_socket: paths.docker_socket().to_path_buf(),
             runner: Box::new(crate::command::System),
             wait_secs: 300,
         }
@@ -179,7 +210,8 @@ impl DockerCompose {
         }
     }
 
-    /// Each module's `.env` with the images of `modules`, then the record:
+    /// Each module's `.env` with the images of `modules` and
+    /// `QD_DOCKER_GID`, then the record:
     /// `version` starts in `order` (the order its packages were put), or,
     /// when it is the version the record replaced, in that version's order.
     pub fn put_version(
@@ -188,6 +220,7 @@ impl DockerCompose {
         modules: &Modules,
         order: &[String],
     ) -> Result<(), String> {
+        let gid = docker_gid(&self.docker_socket);
         for (module, m) in modules {
             check_module(module)?;
             let mut images = Vec::with_capacity(m.images.len());
@@ -205,7 +238,7 @@ impl DockerCompose {
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
                 Err(e) => return Err(format!("{}: {e}", env.display())),
             };
-            write_whole(&env, with_images(&text, &images).as_bytes(), 0o600)?;
+            write_whole(&env, with_images(&text, &images, gid).as_bytes(), 0o600)?;
         }
         let record = record::next(self.read_record()?, version, modules, order);
         let json = serde_json::to_vec_pretty(&record).map_err(|e| e.to_string())?;
