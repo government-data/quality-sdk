@@ -79,7 +79,9 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Args, ExitCode> {
                 return Err(ExitCode::SUCCESS);
             }
             other if a.command.is_none() => a.command = Some(other.to_string()),
-            other if a.command.as_deref() == Some("module") => a.rest.push(other.to_string()),
+            other if matches!(a.command.as_deref(), Some("module" | "code")) => {
+                a.rest.push(other.to_string())
+            }
             other => return Err(usage(&format!("unexpected argument {other:?}"))),
         }
     }
@@ -111,8 +113,31 @@ fn main() -> ExitCode {
         Some("renew") => renew(paths, a.force),
         Some("module") => module(paths, &a.rest),
         Some("status") => status(paths),
+        Some("code") => code(&a.rest),
         Some(other) => usage(&format!("unknown command {other:?}")),
         None => usage("a command is needed"),
+    }
+}
+
+/// `code show CODE`: an installation code's fields, one `key=value` a
+/// line, for the installer (decision 0018). Exit status 2 when it is not a
+/// valid code.
+fn code(rest: &[String]) -> ExitCode {
+    let [action, text] = rest else {
+        return usage("code show needs the installation code");
+    };
+    if action != "show" {
+        return usage(&format!("unknown code action {action:?}"));
+    }
+    match agent::code::show(text) {
+        Ok(lines) => {
+            print!("{lines}");
+            ExitCode::SUCCESS
+        }
+        Err(err) => {
+            eprintln!("error: {err}");
+            ExitCode::from(2)
+        }
     }
 }
 

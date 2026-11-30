@@ -9,6 +9,10 @@ commands:
             CN=ID), printed for the operator to sign with `qsdk
             sign-enrolment`. Needs --installation ID. Run again, it keeps
             the key
+  code show CODE
+            print an installation code's fields (decision 0018), one
+            key=value a line, for the installer; exit status 2 when it is
+            not a valid code. Reads no file
   config    read and check /etc/quality-data/agent.toml
   status    what is installed (the platform version and its modules), the
             update engine's phase and last outcome, and an install in

@@ -7,7 +7,9 @@
 # files and their modes and owners, a second run doing nothing, runs
 # cut between the agent's runs then resumed, qd linked to the agent (another
 # qd refused), the agent enrolling (--sdk refused), and an .env from before the
-# core's new names or QD_TLS_MODE refused.
+# core's new names or QD_TLS_MODE refused, and --code (decision 0018): the
+# code's fields, an option that differs, an index key that is not the
+# code's, a code the agent refuses, another installation's agent.toml.
 #
 #   packaging/install_test.sh
 set -euo pipefail
@@ -50,6 +52,10 @@ EOF
 cat >"$FAKES/quality-data-agent" <<'EOF'
 #!/usr/bin/env bash
 echo "agent $*" >>"$QD_TEST_LOG"
+if [[ "$1" == code ]]; then # code show CODE: QD_TEST_CODE's lines for qdc1-good
+  [[ "$2 $3" == "show qdc1-good" ]] && exec cat "$QD_TEST_CODE"
+  echo "error: not an installation code" >&2; exit 2
+fi
 if [[ "$*" == *" enrol --installation "* ]]; then
   d="$QD_TEST_ROOT/etc/quality-data/enrolment"
   echo key >"$d/private-key.pem"; echo "REQUEST" >"$d/request.csr"
@@ -402,5 +408,62 @@ for legacy in 's/^POSTGRES_DB=.*/POSTGRES_DB=knime/' 's/^APP_DB_USER=.*/APP_DB_U
     "test $rc = 2 && grep -q 'quality_data_app' '$WORK/out' && cmp -s '$WORK/env.old' '$MOD/.env' &&
      ! test -s '$WORK/log'"
 done
+
+# --- the installation code (decision 0018) ------------------------------------------
+
+openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 2>/dev/null |
+  openssl pkey -pubout -out "$WORK/real-key.pem"
+REAL_SHA="$(openssl pkey -pubin -in "$WORK/real-key.pem" -outform DER | sha256sum | cut -d' ' -f1)"
+export QD_TEST_CODE="$WORK/code.lines"
+cat >"$QD_TEST_CODE" <<LINES
+installation=qd-01jdxk5v2r8m3f9q7w4t6y0bnc
+region=eu-west-1
+bucket=code-releases
+trust_anchor_arn=arn:aws:rolesanywhere:eu-west-1:1:trust-anchor/c
+profile_arn=arn:aws:rolesanywhere:eu-west-1:1:profile/c
+role_arn=arn:aws:iam::1:role/c
+channel=patch
+domain=code.example
+index_key_sha256=$REAL_SHA
+LINES
+code_args() { # the code's arguments for this ROOT
+  CARGS=(--code qdc1-good --index-key "$WORK/real-key.pem" --machine-name app.internal
+    --agent "$FAKES/quality-data-agent" --signing-helper "$FAKES/aws_signing_helper" --root "$ROOT")
+}
+new_root code && code_args
+run "${CARGS[@]}"
+check "--code alone: it enrols as the code's installation and waits (10)" bash -c \
+  "test $rc = 10 && grep -q 'enrol --installation qd-01jdxk5v2r8m3f9q7w4t6y0bnc' '$WORK/log'"
+run "${CARGS[@]}" --certificate "$WORK/certificate.pem"
+check "--code: installed (0)" test "$rc" = 0
+toml="$ROOT/etc/quality-data/agent.toml"
+check "--code: agent.toml has the code's installation, channel and AWS side" bash -c \
+  "grep -qx 'installation = \"qd-01jdxk5v2r8m3f9q7w4t6y0bnc\"' '$toml' && grep -qx 'channel = \"patch\"' '$toml' &&
+   grep -qx 'region = \"eu-west-1\"' '$toml' && grep -qx 'bucket = \"code-releases\"' '$toml' &&
+   grep -qx 'role_arn = \"arn:aws:iam::1:role/c\"' '$toml'"
+check "--code: the .env has the code's domain" grep -qx 'APP_DOMAIN=code.example' "$MOD/.env"
+run "${CARGS[@]}"
+check "--code: run again with the same code, nothing to do (0)" test "$rc" = 0
+new_root code-equal && code_args
+run "${CARGS[@]}" --bucket code-releases --channel patch
+check "--code with an equal option: accepted" test "$rc" = 10
+code_refused() { # code_refused NAME TEXT ARGS...: exit 2 saying TEXT, nothing laid out
+  run "${CARGS[@]}" "${@:3}"
+  check "$1" bash -c "test $rc = 2 && grep -q -- '$2' '$WORK/out' && ! test -e '$ROOT/etc/quality-data'"
+}
+new_root code-refused && code_args
+code_refused "--code with another --bucket: refused" "differs from the code" --bucket releases
+code_refused "--code with another --region: refused" "differs from the code" --region us-east-1
+code_refused "--code and an index key that is not the code's: refused" "not the index key" \
+  --index-key "$WORK/index-key.pem"
+CARGS[1]=qdc1-bad
+code_refused "a code the agent refuses: refused" "not an installation code"
+new_root code-other
+run "${ARGS[@]}" --certificate "$WORK/certificate.pem"
+code_args
+cp "$ROOT/etc/quality-data/agent.toml" "$WORK/toml.old"
+run "${CARGS[@]}"
+check "--code on another installation's server: refused (2), agent.toml kept" bash -c \
+  "test $rc = 2 && grep -q 'reinstall this server' '$WORK/out' && cmp -s '$WORK/toml.old' '$ROOT/etc/quality-data/agent.toml'"
 
 exit "$FAILED"
