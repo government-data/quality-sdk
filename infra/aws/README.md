@@ -12,7 +12,7 @@ GitHub OIDC provider they share.
 ```bash
 cd infra/aws
 cat > terraform.tfvars <<'EOF'
-github_repo             = "owner/quality-sdk"
+github_repo             = "owner/sdk"
 site_pages_verification = "..."   # see "The user guide's DNS" below
 installations_ca_pem = <<PEM
 -----BEGIN CERTIFICATE-----
@@ -32,8 +32,9 @@ no secret, but keep a copy.
 
 Each entry of `module_publishers` (by default `quality-data` →
 `government-data/core`, images `api` and `web`; `docs` → `government-data/docs`,
-image `web`; `lake-rustfs` → `government-data/lake-rustfs`, image `admin`, not
-the mirrored `rustfs` and `gate`) gets a role
+image `web`; `lake-rustfs` → `government-data/rustfs`, image `admin`, not
+the mirrored `rustfs` and `gate`; `bi-superset` → `government-data/superset`,
+image `superset`) gets a role
 `quality-data-publish-<module>` that GitHub Actions assumes on a tag of that
 repository that starts with the entry's `tag_prefix` (`v` by default); it may
 push only to those ECR repositories. One repository may hold several modules,
@@ -51,8 +52,9 @@ gh variable set AWS_PUBLISH_ROLE --repo government-data/core \
 gh variable set AWS_REGION --repo government-data/core --body us-east-1
 ```
 
-Likewise for `government-data/docs` and `government-data/lake-rustfs` with the
-output's `docs` and `lake-rustfs` keys. A repository of several modules names
+Likewise for `government-data/docs`, `government-data/rustfs` and
+`government-data/superset` with the output's `docs`, `lake-rustfs` and
+`bi-superset` keys. A repository of several modules names
 one variable per module, `AWS_PUBLISH_ROLE_<MODULE>` (upper case, `-` as `_`):
 
 ```bash

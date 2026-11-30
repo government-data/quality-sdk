@@ -28,7 +28,7 @@
 #
 # Needs: docker, gh, curl, openssl, jq, tar, the API image loaded
 # (QD_API_IMAGE: gh run download <run of core main> -n image-api, then
-# docker load), a checkout of government-data/bi-superset (BI_SUPERSET_DIR)
+# docker load), a checkout of government-data/superset (BI_SUPERSET_DIR)
 # and the example built first, one build at a time:
 #
 #   capped cargo build -j 2 -p agent --example module_offline
@@ -36,14 +36,14 @@
 # Run alone, under the machine lock, no build at the same time. Everything
 # it starts is removed on exit, also on failure.
 #
-#   QD_API_IMAGE=qd-api:<sha> BI_SUPERSET_DIR=../bi-superset tools/verify/module-bi-superset.sh
+#   QD_API_IMAGE=qd-api:<sha> BI_SUPERSET_DIR=../superset tools/verify/module-bi-superset.sh
 
 set -uo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
 HERE="$ROOT_DIR/tools/verify"
 BIN="${CARGO_TARGET_DIR:-$ROOT_DIR/target}/debug/examples/module_offline"
-BI="${BI_SUPERSET_DIR:?set BI_SUPERSET_DIR to a checkout of bi-superset}"
+BI="${BI_SUPERSET_DIR:?set BI_SUPERSET_DIR to a checkout of government-data/superset}"
 VALKEY="${VALKEY_IMAGE:-valkey/valkey:9.0.8-alpine}"
 SUPERSET_TAG=qs-verify-bi-superset:local
 DBNET=data-quality-db
@@ -86,7 +86,7 @@ cleanup() {
 trap cleanup EXIT
 
 [ -x "$BIN" ] || { echo "build the example first: $BIN"; exit 2; }
-[ -f "$BI/module.yaml" ] && [ -f "$BI/compose.yml" ] || { echo "no bi-superset checkout at $BI"; exit 2; }
+[ -f "$BI/module.yaml" ] && [ -f "$BI/compose.yml" ] || { echo "no government-data/superset checkout at $BI"; exit 2; }
 for m in bi-superset qsvtrino; do
   [ -z "$(docker ps -aq --filter "label=com.docker.compose.project=$m")" ] || { echo "a project $m exists"; exit 2; }
 done
