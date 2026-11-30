@@ -140,6 +140,8 @@ run "${ARGS[@]}" --colour blue
 check "an unknown option is refused (2)" test "$rc" = 2
 run "${ARGS[@]}" --channel nightly
 check "a channel other than stable or patch is refused" test "$rc" = 2
+run "${ARGS[@]}" --address app.example
+check "an --address that is not an IP address is refused" bash -c "test $rc = 2 && grep -q -- '--address' '$WORK/out'"
 refused() { # refused NAME TEXT ARGS...: exit 2, saying TEXT
   run "${ARGS[@]}" "${@:3}"
   check "$1" bash -c "test $rc = 2 && grep -q -- '$2' '$WORK/out'"
@@ -227,12 +229,13 @@ check "the agent's install is not run before the enrolment" bash -c "! grep -Eq 
 
 # --- a whole install --------------------------------------------------------------------
 
-run "${ARGS[@]}" --certificate "$WORK/certificate.pem"
+run "${ARGS[@]}" --certificate "$WORK/certificate.pem" --address 10.0.0.5
 check "the install finishes (0)" test "$rc" = 0
 check "the agent's three runs with the core's commands between them, in order" test "$(order)" = \
   "agent --root $ROOT install;ca-init;up --detach --no-build postgres;run --rm --no-deps app-machine;agent --root $ROOT install;run --rm --no-deps updater-certificate;agent --root $ROOT install;"
 check "the .env's certificate source is file, with no ACME contact" bash -c \
   "grep -qx 'QD_TLS_MODE=file' '$MOD/.env' && grep -qx 'ACME_EMAIL=' '$MOD/.env'"
+check "the .env carries the server's --address" grep -qx 'QD_CORE_ADDRESS=10.0.0.5' "$MOD/.env"
 check "agent.toml names the installation and the internal entry point" \
   grep -qx 'url = "https://app.internal/api"' "$ROOT/etc/quality-data/agent.toml"
 check "the .env is 0600 and names the module's folder" \
@@ -434,8 +437,9 @@ new_root code && code_args
 run "${CARGS[@]}"
 check "--code alone: it enrols as the code's installation and waits (10)" bash -c \
   "test $rc = 10 && grep -q 'enrol --installation qd-01jdxk5v2r8m3f9q7w4t6y0bnc' '$WORK/log'"
-run "${CARGS[@]}" --certificate "$WORK/certificate.pem"
+run "${CARGS[@]}" --certificate "$WORK/certificate.pem" --address 10.0.0.7
 check "--code: installed (0)" test "$rc" = 0
+check "--code with --address: the server's address in the .env" grep -qx 'QD_CORE_ADDRESS=10.0.0.7' "$MOD/.env"
 toml="$ROOT/etc/quality-data/agent.toml"
 check "--code: agent.toml has the code's installation, channel and AWS side" bash -c \
   "grep -qx 'installation = \"qd-01jdxk5v2r8m3f9q7w4t6y0bnc\"' '$toml' && grep -qx 'channel = \"patch\"' '$toml' &&
