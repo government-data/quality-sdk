@@ -63,14 +63,34 @@ impl DockerCompose {
     /// Every installed module's route written from its manifest, the
     /// others' removed ([`crate::routes::sync`]).
     pub fn sync_routes(&self) -> Result<(), String> {
-        let installed = self
-            .order()?
+        let installed = self.installed_manifests()?;
+        crate::routes::sync(&self.routes, &installed)
+    }
+
+    /// The installed modules and their manifests, in their order.
+    fn installed_manifests(
+        &self,
+    ) -> Result<Vec<(String, Option<module_manifest::Manifest>)>, String> {
+        self.order()?
             .into_iter()
             .map(|m| {
                 let manifest = crate::manifests::read(&self.install, &m)?;
                 Ok((m, manifest))
             })
-            .collect::<Result<Vec<_>, String>>()?;
-        crate::routes::sync(&self.routes, &installed)
+            .collect()
+    }
+
+    /// The routes `via: gate`, from the core's machines
+    /// ([`crate::gate_routes::sync`]): each module's error with its name.
+    /// `None` when no installed module has one, and nothing was asked.
+    pub fn sync_gate_routes(
+        &self,
+        gates: &dyn Fn(&str) -> Result<crate::gate_routes::Gates, String>,
+    ) -> Result<Option<Vec<(String, String)>>, String> {
+        let installed = self.installed_manifests()?;
+        let any = installed
+            .iter()
+            .any(|(_, m)| m.as_ref().is_some_and(crate::gate_routes::via_gate));
+        Ok(any.then(|| crate::gate_routes::sync(&self.routes, &installed, gates)))
     }
 }

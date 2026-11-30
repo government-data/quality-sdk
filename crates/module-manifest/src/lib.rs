@@ -59,7 +59,7 @@ pub use oidc::{
     MAX_ROLE_VALUES, RESERVED_CLAIMS,
 };
 pub use permissions::{Action, Permissions, Policy};
-pub use route::{Auth, InLanguages, Menu, Route, RESERVED_ROUTE_SEGMENTS};
+pub use route::{gate_role, Auth, InLanguages, Menu, Route, Via, RESERVED_ROUTE_SEGMENTS};
 pub use secrets::{
     database_prefix, GeneratedSecret, SecretContent, SecretKind, Secrets, DATABASE_PASSWORD,
     ISSUED_SECRETS, MAX_CREATED_DATABASES, OIDC_MACHINE_SECRET, OIDC_PEOPLE_SECRET, SECRET_BYTES,
@@ -152,3 +152,8 @@ pub const EVERY_MACHINE_AGENT: &str = "0.22.0";
 /// the module's route file (decision 0019 point 6): an older agent refuses
 /// the key.
 pub const INTERNAL_HOSTS_AGENT: &str = "0.22.0";
+
+/// The first agent version that reads `route.via` and writes a route to a
+/// role machine's gate (decision 0009, amendment of 2026-11-30): an older
+/// agent refuses the key.
+pub const ROUTE_VIA_AGENT: &str = "0.21.4";

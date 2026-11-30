@@ -101,12 +101,17 @@ fn internal_parts(module: &str, name: &str) -> (String, String) {
 }
 
 /// Write the route of every module of `installed` whose manifest has one
-/// into `dir`, and remove every other module's route file there.
+/// into `dir`, and remove every other module's route file there. A route
+/// `via: gate` is [`crate::gate_routes`]'s: its file is kept as it is.
 pub fn sync(dir: &Path, installed: &[(String, Option<Manifest>)]) -> Result<(), String> {
     let mut keep = Vec::new();
     for (module, manifest) in installed {
         let Some(m) = manifest else { continue };
         let Some(route) = &m.route else { continue };
+        if route.via_gate() {
+            keep.push(file_name(module));
+            continue;
+        }
         write(
             dir,
             module,
@@ -143,7 +148,7 @@ pub fn remove(dir: &Path, module: &str) -> Result<(), String> {
 
 /// Write `text` as `module`'s route file, aside then renamed; unchanged,
 /// it is left as it is (Traefik reloads on every write).
-fn write(dir: &Path, module: &str, text: &str) -> Result<(), String> {
+pub(crate) fn write(dir: &Path, module: &str, text: &str) -> Result<(), String> {
     let path = dir.join(file_name(module));
     if std::fs::read_to_string(&path).is_ok_and(|t| t == text) {
         return Ok(());

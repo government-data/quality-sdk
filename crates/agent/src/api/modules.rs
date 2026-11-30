@@ -153,6 +153,16 @@ impl UpdaterApi {
             .map_err(|e| format!("GET {}{path}: its answer does not read: {e}", super::PREFIX))
     }
 
+    /// `GET /updater/v1/modules/{module}/gates`: for each of its roles
+    /// with an approved machine whose address is known, the first such
+    /// machine's name and address (decision 0009, amendment of 2026-11-30).
+    pub fn gates(&self, module: &str) -> Result<crate::gate_routes::Gates, String> {
+        let path = format!("/modules/{}/gates", segment(module)?);
+        let answer = self.call("GET", &path, None)?;
+        serde_json::from_value(answer)
+            .map_err(|e| format!("GET {}{path}: its answer does not read: {e}", super::PREFIX))
+    }
+
     /// `POST /updater/v1/audit`: one event.
     pub fn audit(&self, event: &AuditEvent) -> Result<(), String> {
         let body = serde_json::to_value(event).map_err(|e| e.to_string())?;

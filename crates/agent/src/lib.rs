@@ -17,6 +17,7 @@ pub mod credentials;
 pub mod enrol;
 #[cfg(test)]
 mod fake_exec;
+pub mod gate_routes;
 pub mod host;
 pub mod host_ports;
 pub mod install;

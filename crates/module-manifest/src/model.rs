@@ -241,6 +241,8 @@ impl Manifest {
     /// [`crate::ROLE_SECRETS_FROM_AGENT`] for a secret's `from` (ruling 96);
     /// [`crate::ROLE_UID_AGENT`] for `topology` with a `secrets.uid`
     /// (ruling C1);
+    /// [`crate::ROUTE_VIA_AGENT`] for `route.via` (decision 0009, amendment
+    /// of 2026-11-30);
     /// [`crate::REMOVAL_AGENT`]
     /// for `removal` (decision 0015); [`crate::ENDPOINT_AGENT`] for a
     /// provided capability's `endpoint` (decision 0009);
@@ -276,6 +278,10 @@ impl Manifest {
             shared.then(|| version(crate::ROLE_SECRETS_FROM_AGENT)),
             (self.topology.is_some() && self.secrets.uid != 0)
                 .then(|| version(crate::ROLE_UID_AGENT)),
+            self.route
+                .as_ref()
+                .is_some_and(|r| r.via.is_some())
+                .then(|| version(crate::ROUTE_VIA_AGENT)),
             self.removal
                 .is_some()
                 .then(|| version(crate::REMOVAL_AGENT)),

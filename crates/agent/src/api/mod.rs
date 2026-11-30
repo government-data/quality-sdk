@@ -16,6 +16,7 @@
 //! | `PUT /updater/v1/registry` | the registry's token for the clusters ([`crate::registry`], decision 0013) |
 //! | `PUT /updater/v1/modules/{module}/role-secrets` | a module's roles' secrets ([`crate::role_secrets`], decision 0013) |
 //! | a module's clients, purge and audit | [`modules`] (decision 0009) |
+//! | `GET /updater/v1/modules/{module}/gates` | a route `via: gate`'s machine ([`crate::gate_routes`], decision 0009) |
 
 use std::time::Duration;
 
