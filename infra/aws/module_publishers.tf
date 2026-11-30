@@ -1,5 +1,5 @@
 # Each module repository's CI pushes its own images (decision 0002 step 15):
-# GitHub Actions on a v* tag of that repository assumes its module's role
+# GitHub Actions on a tag of that repository (v*, or the module's prefix) assumes its module's role
 # through OIDC. The role pushes only to the module's ECR repositories of the
 # images it builds (not the mirrored third-party ones); it
 # writes no package, index or signature, so a compromised module repository
@@ -8,15 +8,17 @@
 # With `ids`, a role trusts GitHub's immutable subject under every name the
 # organisation has (the one in `repo` and var.github_owner_names) and the
 # ids-only subject, so renaming the organisation needs no new trust
-# (decision 0002). Every value is exact but for the tag after `v`.
+# (decision 0002). Every value is exact but for the version after the
+# entry's tag prefix (`v`, or a module's own such as `engine-trino-v` when
+# one repository holds several modules, decision 0011).
 locals {
   module_publisher_subjects = {
-    for module, p in var.module_publishers : module => p.ids == null ? ["repo:${p.repo}:ref:refs/tags/v*"] : concat(
+    for module, p in var.module_publishers : module => p.ids == null ? ["repo:${p.repo}:ref:refs/tags/${p.tag_prefix}*"] : concat(
       [
         for owner in distinct(concat([split("/", p.repo)[0]], var.github_owner_names)) :
-        "repo:${owner}@${p.ids.owner}/${split("/", p.repo)[1]}@${p.ids.repo}:ref:refs/tags/v*"
+        "repo:${owner}@${p.ids.owner}/${split("/", p.repo)[1]}@${p.ids.repo}:ref:refs/tags/${p.tag_prefix}*"
       ],
-      ["repository_owner_id:${p.ids.owner}:repository_id:${p.ids.repo}:ref:refs/tags/v*"],
+      ["repository_owner_id:${p.ids.owner}:repository_id:${p.ids.repo}:ref:refs/tags/${p.tag_prefix}*"],
     )
   }
 }

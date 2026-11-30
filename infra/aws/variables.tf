@@ -20,12 +20,19 @@ variable "modules" {
     (tools/mirror-image.sh): quality-data's traefik, postgres and dolt (its
     catalog), lake-rustfs's rustfs and gate (Traefik in front of the lake;
     its own image is admin, the lake admin adapter), bi-superset's valkey
-    (its cache and sessions; its own image is superset).
+    (its cache and sessions; its own image is superset), engine-trino's
+    trino and proxy (Traefik in front of the coordinator; its own image is
+    engine-trino, the job runner and rules service) and query-trino's
+    trino and proxy (the workers; the same digests as engine-trino's,
+    decision 0011). The orchestrator's one image is orchestrator, its
+    server.
   EOT
   type        = map(list(string))
   default = {
     "quality-data" = ["api", "web", "traefik", "postgres", "dolt"]
-    orchestrator   = ["api", "web"]
+    orchestrator   = ["orchestrator"]
+    "engine-trino" = ["engine-trino", "trino", "proxy"]
+    "query-trino"  = ["trino", "proxy"]
     docs           = ["web"]
     "lake-rustfs"  = ["rustfs", "gate", "admin"]
     "bi-superset"  = ["superset", "valkey"]
@@ -115,21 +122,27 @@ variable "module_publishers" {
     0002 step 15): one role <project>-publish-<module> each, which may push
     only to the module's repositories named in `images` (the images it
     builds; mirrored third-party images are not the module role's) and has
-    no S3 or KMS right. `ids` are the owner and repository ids for GitHub's
+    no S3 or KMS right. `tag_prefix` is what the tags that may push start
+    with before the version: `v` by default, a module's own prefix when one
+    repository holds several modules (decision 0011: `orchestrator-v`,
+    `engine-trino-v`). `ids` are the owner and repository ids for GitHub's
     immutable OIDC subject (under every name in github_owner_names too)
     and the ids-only subject; null: the subject by name only.
   EOT
   type = map(object({
-    repo   = string
-    images = list(string)
+    repo       = string
+    images     = list(string)
+    tag_prefix = optional(string, "v")
     ids = optional(object({
       owner = number
       repo  = number
     }))
   }))
-  # government-data/core, docs, lake-rustfs and bi-superset send GitHub's
-  # immutable subject (owner 359174349; repositories 1465567877, 1467989556,
-  # 1469349992 and 1471716471), so their roles must trust that form.
+  # government-data/core, docs, lake-rustfs, bi-superset and orchestrator
+  # send GitHub's immutable subject (owner 359174349; repositories
+  # 1465567877, 1467989556, 1469349992, 1471716471 and 1471713927), so their
+  # roles must trust that form. The orchestrator repository holds two
+  # modules, each with its own role and tag prefix (decision 0011).
   default = {
     "quality-data" = {
       repo   = "government-data/core"
@@ -151,10 +164,28 @@ variable "module_publishers" {
       images = ["superset"]
       ids    = { owner = 359174349, repo = 1471716471 }
     }
+    orchestrator = {
+      repo       = "government-data/orchestrator"
+      images     = ["orchestrator"]
+      tag_prefix = "orchestrator-v"
+      ids        = { owner = 359174349, repo = 1471713927 }
+    }
+    "engine-trino" = {
+      repo       = "government-data/orchestrator"
+      images     = ["engine-trino"]
+      tag_prefix = "engine-trino-v"
+      ids        = { owner = 359174349, repo = 1471713927 }
+    }
   }
   validation {
     condition     = alltrue([for m, p in var.module_publishers : contains(keys(var.modules), m) && length(split("/", p.repo)) == 2 && length(setsubtract(p.images, lookup(var.modules, m, []))) == 0])
     error_message = "Each module_publishers key must be a module of var.modules, repo must be owner/name, and images must be that module's images."
+  }
+  # The prefix ends in `v` and has no wildcard, so one module's tags never
+  # match another's in the same repository.
+  validation {
+    condition     = alltrue([for m, p in var.module_publishers : can(regex("^([a-z0-9]+-)*v$", p.tag_prefix))])
+    error_message = "Each module_publishers tag_prefix must be `v` or lowercase words joined by hyphens ending in `-v` (e.g. engine-trino-v)."
   }
 }
 

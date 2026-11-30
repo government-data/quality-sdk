@@ -34,8 +34,14 @@ Each entry of `module_publishers` (by default `quality-data` →
 `government-data/core`, images `api` and `web`; `docs` → `government-data/docs`,
 image `web`; `lake-rustfs` → `government-data/lake-rustfs`, image `admin`, not
 the mirrored `rustfs` and `gate`) gets a role
-`quality-data-publish-<module>` that GitHub Actions assumes on a `v*` tag of
-that repository; it may push only to those ECR repositories. After applying, a
+`quality-data-publish-<module>` that GitHub Actions assumes on a tag of that
+repository that starts with the entry's `tag_prefix` (`v` by default); it may
+push only to those ECR repositories. One repository may hold several modules,
+each with its own role and prefix: `government-data/orchestrator` publishes
+`orchestrator` (image `orchestrator`) on `orchestrator-v*` tags and
+`engine-trino` (image `engine-trino`, not the mirrored `trino` and `proxy`) on
+`engine-trino-v*` tags. `query-trino` builds no image: its `trino` and `proxy`
+repositories hold mirrors only (`tools/mirror-image.sh`), so it has no role. After applying, a
 person sets two repository variables (Settings → Secrets and variables →
 Actions → Variables; an ARN is not a secret) in each module repository:
 
@@ -46,7 +52,17 @@ gh variable set AWS_REGION --repo government-data/core --body us-east-1
 ```
 
 Likewise for `government-data/docs` and `government-data/lake-rustfs` with the
-output's `docs` and `lake-rustfs` keys.
+output's `docs` and `lake-rustfs` keys. A repository of several modules names
+one variable per module, `AWS_PUBLISH_ROLE_<MODULE>` (upper case, `-` as `_`):
+
+```bash
+for m in orchestrator engine-trino; do
+  v=$(echo "$m" | tr a-z- A-Z_)
+  gh variable set "AWS_PUBLISH_ROLE_$v" --repo government-data/orchestrator \
+    --body "$(terraform -chdir=infra/aws output -json module_publish_role_arns | jq -r --arg m "$m" '.[$m]')"
+done
+gh variable set AWS_REGION --repo government-data/orchestrator --body us-east-1
+```
 
 ## The user guide's DNS (`site.tf`)
 
@@ -95,7 +111,7 @@ Once applied, the `import` blocks are no-ops (the records are in this state).
 A role with `ids` trusts GitHub's immutable subject under the name in its
 `repo` and under every name in `github_owner_names` (by default
 `government-data`), and the ids-only subject
-`repository_owner_id:<owner id>:repository_id:<repo id>:ref:refs/tags/v*`
+`repository_owner_id:<owner id>:repository_id:<repo id>:ref:refs/tags/<tag_prefix>*`
 that a repository sends once its subject template is set to
 `["repository_owner_id", "repository_id", "ref"]`. The ids say which
 organisation and repository it is, so the trust works before and after a
