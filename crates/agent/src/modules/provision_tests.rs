@@ -56,6 +56,9 @@ fn add_provides_secrets_database_and_clients_before_the_module_starts() {
         env,
         [
             "QD_SECRETS_DIR=/opt/quality-data/bi/secrets",
+            "QD_CORE_NAME=qd-master",
+            "QD_CORE_URL=https://qd-master/api",
+            "QD_MACHINE_DIR=/opt/quality-data/quality-data/machine",
             "QD_DB_HOST=app.qs-test.internal",
             "QD_DB_PORT=5432",
             "QD_DB_USER=bi",
@@ -256,12 +259,18 @@ fn a_module_with_secrets_only_needs_no_core_feature() {
     );
     add(&f, "cache").unwrap();
     assert!(f.provision.secret_of("cache", "key").is_some());
+    let env: Vec<String> = f.provision.env.borrow()["cache"]
+        .iter()
+        .map(|(k, v)| format!("{k}={v}"))
+        .collect();
     assert_eq!(
-        f.provision.env.borrow()["cache"],
-        [(
-            "QD_SECRETS_DIR".to_string(),
-            "/opt/quality-data/cache/secrets".to_string()
-        )]
+        env,
+        [
+            "QD_SECRETS_DIR=/opt/quality-data/cache/secrets",
+            "QD_CORE_NAME=qd-master",
+            "QD_CORE_URL=https://qd-master/api",
+            "QD_MACHINE_DIR=/opt/quality-data/quality-data/machine",
+        ]
     );
 }
 

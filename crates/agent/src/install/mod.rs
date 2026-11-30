@@ -7,8 +7,13 @@
 //! 2. **Prepare**: every package downloaded and checked, every image
 //!    pulled, and only then each package put and the version put (which
 //!    writes `installed.json`).
-//! 3. **Start**: the modules started.
-//! 4. **Verify**: once the internal certificate exists, quality-data
+//! 3. **Start**: the modules that need nothing from the core started, each
+//!    provisioned first when its manifest asks for secrets (decision 0009).
+//! 4. **Provision**: once the internal certificate exists, each module that
+//!    needs the core (OIDC clients, a database role or permissions)
+//!    provisioned as `qd module add` does, then started (ruling R1 of
+//!    2026-11-29, decision 0012).
+//! 5. **Verify**: quality-data
 //!    answers the version, every module is healthy, quality-data is told
 //!    the installed modules, and `install.json` is removed. A call that
 //!    quality-data does not answer (no connection, or a TLS handshake that
@@ -54,7 +59,12 @@ pub trait Installer {
     /// modules starting in `order`.
     fn put_version(&self, version: &str, modules: &Modules, order: &[String])
         -> Result<(), String>;
+    /// The modules that need nothing from the core started (provisioned
+    /// first when they ask for secrets), in their order.
     fn start(&self) -> Result<(), String>;
+    /// Each module that needs the core provisioned and started, in their
+    /// order; run twice, it changes nothing.
+    fn provision(&self) -> Result<(), CallError>;
     /// Whether the agent's certificate for the `internal` entry point
     /// exists.
     fn internal_certificate(&self) -> bool;
@@ -171,12 +181,16 @@ fn steps(
             Step::Prepared => p.step = Step::Start,
             Step::Start => {
                 i.start().map_err(|e| stopped("start", &e))?;
-                p.step = Step::Verify;
+                p.step = Step::Provision;
             }
-            Step::Verify => {
+            Step::Provision => {
                 if !i.internal_certificate() {
                     return Ok(Done::NeedsCertificate { version: p.version });
                 }
+                until_answered(i, &|| i.provision()).map_err(|e| stopped("provision", &e))?;
+                p.step = Step::Verify;
+            }
+            Step::Verify => {
                 verify(i, &p.version).map_err(|e| stopped("verify", &e))?;
                 Progress::remove(&files.progress)?;
                 return Ok(Done::Installed { version: p.version });

@@ -60,7 +60,9 @@
 #    core's first-start commands between them (core decision 0082): after
 #    prepare (exit 4) `ca-init`, `up -d postgres` without waiting and
 #    `app-machine`; after the start (exit 3) `updater-certificate` and
-#    internal.yml and machines-ca.crt into internal/; the third verifies.
+#    internal.yml and machines-ca.crt into internal/; the third provisions
+#    and starts the modules that need the core (OIDC clients, a database),
+#    then verifies.
 #    A run cut between them is resumed: before the agent's next run, once
 #    the agent's install.json says the version is prepared, every one-shot
 #    whose output is missing (ca/ca.crt, machine/machine.pem, internal/'s

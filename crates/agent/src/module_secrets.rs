@@ -38,6 +38,9 @@ pub const AGENT_KEYS: &[&str] = &[
     "QD_DB_USER",
     "QD_DB_NAME",
     "QD_DB_CA_FILE",
+    "QD_CORE_NAME",
+    "QD_CORE_URL",
+    "QD_MACHINE_DIR",
 ];
 
 /// A secret's value: never printed.

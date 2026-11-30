@@ -22,7 +22,8 @@ commands:
             the registry and one report of kind `check` (no image is
             pulled, nothing published; packages only with --download)
   install   lay out the first platform version (decision 0004): choose,
-            prepare, start; once the internal certificate exists, verify.
+            prepare, start; once the internal certificate exists, provision
+            and start the modules that need quality-data, then verify.
             Exit status 4: prepared, nothing started; run the module's
             first-start commands, then install again. Exit status 3:
             started, the internal certificate is missing; run it again

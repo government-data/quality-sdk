@@ -17,6 +17,9 @@ pub enum Step {
     /// run starts.
     Prepared,
     Start,
+    /// Once the internal certificate exists: the modules that need the core
+    /// provisioned (decision 0009 point 7) and started.
+    Provision,
     Verify,
 }
 
