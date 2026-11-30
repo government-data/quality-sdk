@@ -16,7 +16,8 @@ enrolment; the clusters do not enrol. Its state is local and apart from
 `infra/aws`.
 
 One security group per machine, rules by source group (`rules.tf`): SSH
-from `ssh_cidr` to each; the master's 443 from `ssh_cidr` and from both
+from `ssh_cidr` to each, always; the master's 443 from `ssh_cidr` (or from
+the whole internet with `web_open_to_internet = true`, see below) and from both
 clusters (its internal routes and the lake gate's check are on 443 by host
 name); the Trino coordinator's port (8490, engine-trino's `TRINO_PORT`)
 from the worker; the worker's one port, 443 (Trino with TLS), from the
@@ -31,14 +32,38 @@ with) and `admin.<lake_name>` (its admin adapter, behind the same 443) as
 the lake's private address. The public record for the browser is the
 person's.
 
+The master has an Elastic IP (`aws_eip.master`), so its public address
+survives a replacement of the machine; `terraform output master_eip` shows
+it, and `public_ips` and `ssh` show it for the master.
+
 Costs money while it runs: destroy it after the test.
+
+## Open the web to testers
+
+By default only `ssh_cidr` reaches the master's 443. For testers from any
+address, add to `terraform.tfvars`:
+
+```hcl
+web_open_to_internet = true
+```
+
+Then 443 on the master only is open to `0.0.0.0/0` (IPv4; the VPC has no
+IPv6); the core's login and TLS protect the web. SSH stays on `ssh_cidr`
+on every machine, and `ssh_cidr` still cannot be `0.0.0.0/0`.
+
+The app domain's public record is set by hand: Terraform only reads the
+Route 53 zone. After the apply, create or change the `A` record of
+`app_domain` in its hosted zone to the master's Elastic IP
+(`terraform output -raw master_eip`). With the public record on the
+Elastic IP, the master's containers can reach the app domain by its public
+address too.
 
 ## Apply (a person)
 
 ```bash
 cd infra/test-installation
 cat > terraform.tfvars <<'EOT'
-ssh_cidr       = "203.0.113.7/32"          # your address
+ssh_cidr       = "203.0.113.7/32"          # your address (SSH, and 443 unless opened)
 ssh_public_key = "ssh-ed25519 AAAA... you" # your public key
 app_domain     = "quality.example.org"     # the master's APP_DOMAIN
 EOT
@@ -54,7 +79,10 @@ cloud-init writes `/etc/hosts` on the first boot only: after changing
 for `trino-worker`), as test installations are reinstalled.
 
 Check: the plan adds only the three instances, their disks, groups and
-rules, and destroys nothing it did not make. After the apply, from each
+rules, and the master's Elastic IP and its association, and destroys
+nothing it did not make. On an existing installation, adding the Elastic
+IP replaces no instance: the master's public address changes once, to the
+Elastic IP. After the apply, from each
 cluster `curl` reaches the master's 443 by `app_domain`, the worker also
 the coordinator's 8490, the master the worker's 443 and the lake's 443,
 and a port not listed is refused.

@@ -113,3 +113,16 @@ resource "aws_volume_attachment" "data" {
   volume_id   = aws_ebs_volume.data[each.key].id
   instance_id = aws_instance.machine[each.value.machine].id
 }
+
+# The master's public address survives a replacement (decision 0012,
+# amendment of 2026-11-30): the app domain's public record points here.
+resource "aws_eip" "master" {
+  domain     = "vpc"
+  tags       = { Name = "${var.project}-master" }
+  depends_on = [aws_internet_gateway.test]
+}
+
+resource "aws_eip_association" "master" {
+  allocation_id = aws_eip.master.id
+  instance_id   = aws_instance.machine["master"].id
+}

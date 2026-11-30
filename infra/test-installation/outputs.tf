@@ -1,6 +1,19 @@
+locals {
+  # The master's public address is its Elastic IP; the others' are their own.
+  public_ip = {
+    for name, m in aws_instance.machine :
+    name => name == "master" ? aws_eip.master.public_ip : m.public_ip
+  }
+}
+
 output "public_ips" {
-  description = "Each machine's public address (SSH from ssh_cidr; the master's 443 too)."
-  value       = { for name, m in aws_instance.machine : name => m.public_ip }
+  description = "Each machine's public address, the master's being its Elastic IP (SSH from ssh_cidr; the master's 443 from ssh_cidr, or from anywhere with web_open_to_internet)."
+  value       = local.public_ip
+}
+
+output "master_eip" {
+  description = "The master's Elastic IP: point the app domain's public A record here."
+  value       = aws_eip.master.public_ip
 }
 
 output "private_ips" {
@@ -15,5 +28,5 @@ output "ami" {
 
 output "ssh" {
   description = "Log in to each machine as ubuntu."
-  value       = { for name, m in aws_instance.machine : name => "ssh ubuntu@${m.public_ip}" }
+  value       = { for name, ip in local.public_ip : name => "ssh ubuntu@${ip}" }
 }
