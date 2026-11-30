@@ -30,6 +30,18 @@
 #      container's own (`docker inspect` lists both mounts), files of
 #      another owner go too, and the mount point stays. Then `cp - app:/`
 #      leaves the archive's files only: the restore the agent does.
+#   6. A volume made of several drives, as the lake's `LAKE_DATA` lays
+#      them out (decision 0020, step 0): /data with /data/1 and /data/2
+#      each a mount of its own, in two shapes:
+#      (a) nested in Compose: a named volume at /data and two bind mounts
+#          at /data/1 and /data/2;
+#      (b) on the host: one bind mount of a directory at /data whose 1 and
+#          2 are host mounts of their own (two tmpfs, mounted with `sudo
+#          -n`; skipped without it).
+#      For each: does `cp svc:/data -` of the stopped container include
+#      the files on /data/1 and /data/2; does the agent's empty command
+#      (5) empty them, and with what status; does `cp - svc:/` put the
+#      files back onto the drives themselves (read on the host).
 #
 # The project's containers, network and volume are removed on exit, also on
 # failure. Run alone, under the machine lock: no build at the same time
@@ -88,6 +100,13 @@ cleanup() {
     echo "WARN: remove what is left of the project $PROJECT by hand"
     rc=1
   fi
+  if [[ -n "${HOST_MOUNTS:-}" ]]; then
+    sudo -n umount "$WORK/lake/1" "$WORK/lake/2" >/dev/null 2>&1
+  fi
+  # Files written by the containers as root on the bind-mounted drives.
+  if [[ -d "$WORK/nest" ]]; then
+    docker run --rm --network none -v "$WORK/nest:/n" "$HELPER" rm -rf /n/1 /n/2 >/dev/null 2>&1
+  fi
   rm -rf "$WORK"
   exit "$rc"
 }
@@ -113,10 +132,23 @@ services:
     image: ${IMAGE_APP}
     command: ["true"]
     restart: "no"
+  nested:
+    image: ${IMAGE_APP}
+    command: ["sleep", "3600"]
+    stop_grace_period: 1s
+    volumes: ["nested:/data", "${NEST_1}:/data/1", "${NEST_2}:/data/2"]
+  hostlake:
+    image: ${IMAGE_APP}
+    command: ["sleep", "3600"]
+    stop_grace_period: 1s
+    volumes: ["${LAKE_DATA}:/data"]
 volumes:
   data: {}
+  nested: {}
 EOF
-printf 'IMAGE_APP=%s\n' "$IMAGE" >"$MODULE/.env"
+mkdir -p "$WORK/nest/1" "$WORK/nest/2" "$WORK/lake/1" "$WORK/lake/2"
+printf 'IMAGE_APP=%s\nNEST_1=%s\nNEST_2=%s\nLAKE_DATA=%s\n' "$IMAGE" \
+  "$WORK/nest/1" "$WORK/nest/2" "$WORK/lake" >"$MODULE/.env"
 ln -s 1.0.0 "$MODULE/current"
 compose up -d --no-build app >"$WORK/up.log" 2>&1 || die "up: $(tail -1 "$WORK/up.log")"
 
@@ -246,6 +278,74 @@ if compose cp - app:/ <"$WORK/running.tar" 2>"$WORK/cp4.log"; then
   fi
 else
   record FAIL "cp - app:/ into the emptied volume" "$(tail -1 "$WORK/cp4.log")"
+fi
+
+# --- 6. a volume of several drives: /data/1 and /data/2 mounts of their own ---
+
+# What a drive holds, read on the host (root's files when it is a tmpfs).
+as_root() { if [[ -n "${HOST_MOUNTS:-}" ]]; then sudo -n "$@"; else "$@"; fi; }
+on_host() { # on_host <drive 1 dir> <drive 2 dir>: "<files of 1>|<files of 2>"
+  local d out=()
+  for d in "$1" "$2"; do
+    out+=("$(as_root find "$d" -mindepth 1 | sed "s|^$d/||" | sort | tr '\n' ' ' | sed 's/ $//')")
+  done
+  printf '%s|%s' "${out[0]}" "${out[1]}"
+}
+
+drives() { # drives <service> <host dir of drive 1> <host dir of drive 2> <label>
+  local svc="$1" h1="$2" h2="$3" label="$4" cid dev list status got
+  compose up -d --no-build "$svc" >>"$WORK/up.log" 2>&1 || {
+    record FAIL "6$label: $svc starts" "$(tail -1 "$WORK/up.log")"
+    return
+  }
+  dev="$(compose exec -T "$svc" stat -c %d /data /data/1 /data/2 | tr '\n' ' ')"
+  compose exec -T "$svc" sh -c 'echo top > /data/top && echo one > /data/1/x &&
+    mkdir -p /data/2/sub && echo two > /data/2/sub/y && chown 10001:10001 /data/1/x'
+  compose stop "$svc" >/dev/null 2>&1
+  compose cp "$svc:/data" - >"$WORK/drives-$label.tar" 2>"$WORK/cp-$label.log" || true
+  list="$(tar -tf "$WORK/drives-$label.tar" 2>/dev/null | sort | tr '\n' ' ')"
+  if [[ " $list" == *" data/1/x "* && " $list" == *" data/2/sub/y "* && " $list" == *" data/top "* ]] &&
+    ends_whole "$WORK/drives-$label.tar"; then
+    record PASS "6$label: cp $svc:/data - includes /data/1 and /data/2" "devices $dev; entries: $list"
+  else
+    record FAIL "6$label: cp $svc:/data - includes /data/1 and /data/2" \
+      "devices $dev; entries: $list $(tail -1 "$WORK/cp-$label.log")"
+  fi
+  compose start "$svc" >/dev/null 2>&1
+  compose exec -T "$svc" sh -c 'echo changed > /data/1/x && rm /data/2/sub/y && echo new > /data/2/z'
+  compose stop "$svc" >/dev/null 2>&1
+  cid="$(compose ps --all --quiet "$svc")"
+  docker run --rm --name "$PROJECT-empty" --network none --user 0:0 --volumes-from "$cid" \
+    --entrypoint find "$HELPER" /data -mindepth 1 -delete >"$WORK/empty-$label.log" 2>&1 &&
+    status=0 || status=$?
+  got="$(on_host "$h1" "$h2")"
+  if [[ "$got" == "|" ]]; then
+    record PASS "6$label: the agent's empty command empties both drives" \
+      "status $status: $(tr '\n' ' ' <"$WORK/empty-$label.log" | cut -c1-200)"
+  else
+    record FAIL "6$label: the agent's empty command empties both drives" "left: $got; status $status"
+  fi
+  if compose cp - "$svc:/" <"$WORK/drives-$label.tar" 2>"$WORK/cp-back-$label.log"; then
+    got="$(on_host "$h1" "$h2")"
+    if [[ "$got" == "x|sub sub/y" && "$(as_root cat "$h1/x")" == one ]]; then
+      record PASS "6$label: cp - $svc:/ restores onto the drives themselves" \
+        "read on the host; owner of 1/x $(as_root stat -c %u:%g "$h1/x")"
+    else
+      record FAIL "6$label: cp - $svc:/ restores onto the drives themselves" "on the host: $got"
+    fi
+  else
+    record FAIL "6$label: cp - $svc:/" "$(tail -1 "$WORK/cp-back-$label.log")"
+  fi
+  compose rm -f -s "$svc" >/dev/null 2>&1
+}
+
+drives nested "$WORK/nest/1" "$WORK/nest/2" a
+if sudo -n true 2>/dev/null && HOST_MOUNTS=1 &&
+  sudo -n mount -t tmpfs -o size=8m,mode=0755 qs-verify-drive "$WORK/lake/1" &&
+  sudo -n mount -t tmpfs -o size=8m,mode=0755 qs-verify-drive "$WORK/lake/2"; then
+  drives hostlake "$WORK/lake/1" "$WORK/lake/2" b
+else
+  record SKIP "6b: drives as host mounts under one bind mount" "needs sudo -n to mount two tmpfs"
 fi
 
 # --- Summary --------------------------------------------------------------
