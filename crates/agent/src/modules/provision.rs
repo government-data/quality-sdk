@@ -276,7 +276,9 @@ pub fn provision(
         save("clients")?;
         let clients = clients(p, m, audiences)?;
         let answer = p.put_clients(&m.name, &clients)?;
+        let host = crate::module_secrets::issuer_host(&answer.issuer)?;
         env.push(("QD_OIDC_ISSUER", answer.issuer));
+        env.push(("QD_OIDC_HOST", host));
         if let Some(id) = answer.people_client_id {
             env.push(("QD_OIDC_PEOPLE_CLIENT_ID", id));
         }

@@ -31,6 +31,7 @@ use rand_core::RngCore;
 pub const AGENT_KEYS: &[&str] = &[
     "QD_SECRETS_DIR",
     "QD_OIDC_ISSUER",
+    "QD_OIDC_HOST",
     "QD_OIDC_PEOPLE_CLIENT_ID",
     "QD_OIDC_MACHINE_CLIENT_ID",
     "QD_DB_HOST",
@@ -42,6 +43,26 @@ pub const AGENT_KEYS: &[&str] = &[
     "QD_CORE_URL",
     "QD_MACHINE_DIR",
 ];
+
+/// The host of the OIDC issuer's URL, for `QD_OIDC_HOST`: no scheme,
+/// user, port or path, in lower case. A module's containers map it to the
+/// host gateway (decision 0012, ruling R1), which Compose cannot take from
+/// the URL itself. An IP literal of IPv6 cannot be such a name: refused.
+pub fn issuer_host(issuer: &str) -> Result<String, String> {
+    let bad = || format!("the OIDC issuer {issuer:?} has no host a container can map");
+    let (_, rest) = issuer.split_once("://").ok_or_else(bad)?;
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let host = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
+    let host = match host.rsplit_once(':') {
+        Some((h, port)) if port.bytes().all(|b| b.is_ascii_digit()) => h,
+        _ => host,
+    };
+    let name = |b: u8| b.is_ascii_alphanumeric() || b == b'-' || b == b'.';
+    if host.is_empty() || !host.bytes().all(name) {
+        return Err(bad());
+    }
+    Ok(host.to_ascii_lowercase())
+}
 
 /// A secret's value: never printed.
 #[derive(Clone, PartialEq, Eq)]
