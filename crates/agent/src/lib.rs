@@ -27,6 +27,7 @@ pub mod manifests;
 pub mod module_data;
 pub mod module_database;
 pub mod module_events;
+pub mod module_hosts;
 pub mod module_roles;
 pub mod module_secrets;
 pub mod modules;

@@ -244,6 +244,39 @@ pub fn sync_gate_routes(paths: &Paths) {
     }
 }
 
+/// Each master module's `hosts.yml` written again from the core's machines
+/// before each round (decision 0013, amendment of 2026-11-30); nothing is
+/// asked of a core without `machine-hosts`.
+pub fn sync_module_hosts(paths: &Paths) {
+    let hosts = Config::load(&paths.config_file()).and_then(|config| {
+        let settings = config
+            .api
+            .ok_or_else(|| format!("{}: no [api] url", paths.config_file().display()))?;
+        let api = UpdaterApi::from_settings(&settings, paths)?;
+        let features = crate::host_ports::Api::features(&api)?;
+        if !features.has(crate::installed_module::Features::MACHINE_HOSTS) {
+            return Ok(None);
+        }
+        api.machines().map(Some)
+    });
+    let hosts = match hosts {
+        Ok(Some(hosts)) => hosts,
+        Ok(None) => return,
+        Err(err) => {
+            tracing::debug!("the other machines' names were not asked: {err}");
+            return;
+        }
+    };
+    match DockerCompose::new(paths).sync_hosts(&hosts) {
+        Ok(failed) => {
+            for (module, err) in failed {
+                tracing::warn!(%module, "its hosts.yml is not up to date: {err}");
+            }
+        }
+        Err(err) => tracing::warn!("the modules' hosts.yml were not looked at: {err}"),
+    }
+}
+
 /// The agent's lock, held while it lives: one agent per installation.
 pub fn lock(paths: &Paths) -> Result<File, String> {
     let path = paths.data_dir().join("updater/agent.lock");
