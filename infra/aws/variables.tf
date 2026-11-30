@@ -141,10 +141,11 @@ variable "module_publishers" {
       repo  = number
     }))
   }))
-  # government-data/core, docs, lake-rustfs, bi-superset and orchestrator
-  # send GitHub's immutable subject (owner 359174349; repositories
-  # 1465567877, 1467989556, 1469349992, 1471716471 and 1471713927), so their
-  # roles must trust that form. The orchestrator repository holds two
+  # government-data/core, docs, rustfs, superset and orchestrator send
+  # GitHub's immutable subject (owner 359174349; repositories 1465567877,
+  # 1467989556, 1469349992, 1471716471 and 1471713927), so their roles must
+  # trust that form. The subject carries the repository's name too:
+  # renaming a repository needs its `repo` here changed and applied. The orchestrator repository holds two
   # modules, each with its own role and tag prefix (decision 0011).
   default = {
     "quality-data" = {
@@ -158,12 +159,12 @@ variable "module_publishers" {
       ids    = { owner = 359174349, repo = 1467989556 }
     }
     "lake-rustfs" = {
-      repo   = "government-data/lake-rustfs"
+      repo   = "government-data/rustfs"
       images = ["admin"]
       ids    = { owner = 359174349, repo = 1469349992 }
     }
     "bi-superset" = {
-      repo   = "government-data/bi-superset"
+      repo   = "government-data/superset"
       images = ["superset"]
       ids    = { owner = 359174349, repo = 1471716471 }
     }
