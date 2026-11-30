@@ -55,9 +55,13 @@ pub trait Provision {
     /// The name the core's PostgreSQL is reached by (`POSTGRES_SERVER_NAME`).
     fn database_host(&self) -> Result<String, String>;
     /// The installation's own values every provisioned module gets
-    /// (decision 0012, ruling R1 of 2026-11-29): `QD_CORE_NAME`,
-    /// `QD_CORE_URL` and `QD_MACHINE_DIR`.
+    /// (decision 0012, ruling R1 of 2026-11-29): `QD_CORE_NAME` and
+    /// `QD_CORE_URL`.
     fn core_values(&self) -> Result<Vec<(&'static str, String)>, String>;
+    /// The master's machine certificate copied for `module`, owned by
+    /// `uid` (decision 0013, ruling C1): the copy's folder, its
+    /// `QD_MACHINE_DIR`.
+    fn machine_files(&self, module: &str, uid: u32) -> Result<PathBuf, String>;
     fn create_database(
         &self,
         role: &str,
@@ -245,6 +249,8 @@ pub fn provision(
         let dir = p.secrets_dir(&m.name);
         env.push(("QD_SECRETS_DIR", dir.display().to_string()));
         env.extend(p.core_values()?);
+        let machine = p.machine_files(&m.name, uid)?;
+        env.push(("QD_MACHINE_DIR", machine.display().to_string()));
     }
     if let Some(role) = m.database_role() {
         save("database")?;

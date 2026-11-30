@@ -216,6 +216,28 @@ impl ModuleSecrets {
             .map_err(io(file, "set its mode"))
     }
 
+    /// Every secret file of `module` given to `uid`, mode `0400`, again (a
+    /// file aside, `.<name>.tmp`, left as it is): how many.
+    pub fn give_all(&self, module: &str, uid: u32) -> Result<usize, String> {
+        let dir = self.dir(module);
+        let entries = match std::fs::read_dir(&dir) {
+            Ok(e) => e,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+            Err(e) => return Err(io(&dir, "list")(e)),
+        };
+        let mut given = 0;
+        for e in entries {
+            let e = e.map_err(io(&dir, "list"))?;
+            let file = e.path();
+            let plain = e.file_type().is_ok_and(|t| t.is_file());
+            if plain && !e.file_name().to_string_lossy().starts_with('.') {
+                self.give(&dir, &file, uid)?;
+                given += 1;
+            }
+        }
+        Ok(given)
+    }
+
     /// The module's `.env` with the agent's `QD_*` lines set to `vars` (in
     /// their order, after the lines it keeps); written whole, `0600`.
     pub fn write_env(&self, module: &str, vars: &[(&str, String)]) -> Result<(), String> {

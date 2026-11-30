@@ -317,6 +317,7 @@ fn a_module_s_roles_are_sent_as_the_core_reads_them_and_none_is_not_sent() {
             b"services: {}\n",
         )],
         env: [("IMAGE_RUSTFS".to_string(), image.clone())].into(),
+        uid: 10001,
     }];
     let body = serde_json::to_value(&m).unwrap();
     assert_eq!(
@@ -332,6 +333,7 @@ fn a_module_s_roles_are_sent_as_the_core_reads_them_and_none_is_not_sent() {
                 "content_base64": "c2VydmljZXM6IHt9Cg==",
             }],
             "env": { "IMAGE_RUSTFS": image },
+            "uid": 10001,
         }])
     );
 }

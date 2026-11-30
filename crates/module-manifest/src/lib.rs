@@ -114,3 +114,9 @@ pub const EVENTS_AGENT: &str = "0.13.0";
 /// and hands a role the secret of the capability's provider (ruling 96):
 /// an older agent refuses the key.
 pub const ROLE_SECRETS_FROM_AGENT: &str = "0.14.0";
+
+/// The first agent version that tells the core each role's uid, the
+/// manifest's `secrets.uid` (decision 0013, ruling C1): with an older one a
+/// role's machine gives its secrets and its copy of the machine's
+/// certificate to root, which the module's containers cannot read.
+pub const ROLE_UID_AGENT: &str = "0.21.0";
