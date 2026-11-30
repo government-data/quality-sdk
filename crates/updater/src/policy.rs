@@ -63,6 +63,9 @@ pub struct Policy {
     pub skip_if_scheduled_within_secs: u64,
     /// Paused by an administrator: it does not update by itself.
     pub paused: bool,
+    /// How long the backup waits for a role's machines to dump their
+    /// critical volume before it fails (decision 0020).
+    pub role_backup_timeout_secs: u64,
 }
 
 impl Default for Policy {
@@ -73,6 +76,7 @@ impl Default for Policy {
             max_drain_secs: 30 * 60,
             skip_if_scheduled_within_secs: 15 * 60,
             paused: false,
+            role_backup_timeout_secs: 2 * 3600,
         }
     }
 }

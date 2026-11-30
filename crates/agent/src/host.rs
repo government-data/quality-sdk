@@ -24,7 +24,9 @@ use std::time::Duration;
 use chrono::{DateTime, Utc};
 
 use module_manifest::Manifest;
-use updater::engine::{CloudError, Drain, Host, Installed, Offer, OfferedPackage, Replica};
+use updater::engine::{
+    CloudError, Drain, Host, Installed, Offer, OfferedPackage, Replica, RoleBackup,
+};
 use updater::policy::Orders;
 use updater::state::{Modules, Outcome, State};
 
@@ -222,6 +224,12 @@ impl Host for AgentHost {
     }
     fn back_up(&self, dump: &[Replica]) -> Result<PathBuf, String> {
         self.adapters.database.back_up(dump)
+    }
+    /// Not asked yet: a role's volume is still copied on the master, which
+    /// fails while its service runs on the role's machine (decision 0020,
+    /// step 5 asks the core).
+    fn role_backup(&self, _id: &str, _dump: &[Replica]) -> Result<RoleBackup, String> {
+        Ok(RoleBackup::NotNeeded)
     }
     fn save_package(&self, module: &str, version: &str) -> Result<(PathBuf, Vec<String>), String> {
         self.adapters.packages.save(module, version)

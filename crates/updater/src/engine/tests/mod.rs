@@ -14,6 +14,7 @@ mod packages;
 mod preparing;
 mod recovering;
 mod replicas;
+mod role_backups;
 mod updating;
 
 #[derive(Default)]
@@ -46,6 +47,9 @@ struct Fake {
     /// What is installed, when not every module is at the platform's
     /// 1.2.0.
     installed: RefCell<Option<Installed>>,
+    /// What `role_backup` answers, one each time it is asked; when none is
+    /// left, no role's volume needs one.
+    role_backups: RefCell<VecDeque<Result<RoleBackup, String>>>,
 }
 
 impl Fake {
@@ -219,6 +223,13 @@ impl Host for Fake {
             return Err("pg_restore --list failed".into());
         }
         Ok("/backups/quality-data-1".into())
+    }
+    fn role_backup(&self, id: &str, _dump: &[Replica]) -> Result<RoleBackup, String> {
+        self.note(format!("role_backup:{id}"));
+        self.role_backups
+            .borrow_mut()
+            .pop_front()
+            .unwrap_or(Ok(RoleBackup::NotNeeded))
     }
     fn save_package(&self, module: &str, version: &str) -> Result<(PathBuf, Vec<String>), String> {
         self.note(format!("save_package:{module}:{version}"));
