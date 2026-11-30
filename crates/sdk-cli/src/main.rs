@@ -16,6 +16,13 @@ The operator's tool, never installed on a server. A server makes its
 enrolment key and request with its agent: `qd enrol`.
 
 commands:
+  new-installation --domain DOMAIN [--channel stable|patch] [--outputs FILE]
+      Make a new installation's code (decision 0018): a generated id
+      (qd- and a ULID), the web's DOMAIN, the channel (default stable) and
+      the release side from FILE (default ~/.config/qsdk/aws.json), the
+      saved `terraform -chdir=infra/aws output -json`. The code goes to
+      standard output, alone; the server's installer takes it with
+      --code. It is not a secret.
   sign-enrolment --ca-cert FILE --ca-key FILE [--days N] [--out FILE] REQUEST
       By the CA's holder, offline: sign an installation's certificate
       request for N days (default 365, never past the CA's own validity).
@@ -46,6 +53,9 @@ fn main() -> ExitCode {
         return usage("a command is needed");
     };
     let result = match command.as_str() {
+        "new-installation" => {
+            Args::parse(args, &["domain", "channel", "outputs"]).and_then(|a| new_installation(&a))
+        }
         "sign-enrolment" => Args::parse(args, &["ca-cert", "ca-key", "days", "out"])
             .and_then(|a| sign_enrolment(&a)),
         "revoke" => Args::parse(
@@ -88,6 +98,37 @@ fn main() -> ExitCode {
 fn usage(error: &str) -> ExitCode {
     eprintln!("error: {error}\n\n{USAGE}");
     ExitCode::from(2)
+}
+
+fn new_installation(args: &Args) -> Result<(), String> {
+    use rand_core::RngCore;
+    use sdk_cli::new_installation::{default_outputs, make, Request};
+
+    let outputs = match args.get("outputs") {
+        Some(file) => PathBuf::from(file),
+        None => default_outputs(std::env::var_os("HOME").as_deref())?,
+    };
+    let text = pki::read(&outputs)?;
+    let mut random = [0u8; 10];
+    rand_core::OsRng.fill_bytes(&mut random);
+    let millis = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|e| e.to_string())?
+        .as_millis();
+    let request = Request {
+        domain: args.required("domain")?,
+        channel: args.get("channel").unwrap_or("stable"),
+        millis: u64::try_from(millis).map_err(|e| e.to_string())?,
+        random,
+    };
+    let code = make(&text, &request)?;
+    println!("{}", code.encode()?);
+    eprintln!("installation {}", code.installation);
+    eprintln!(
+        "On the server, as root: packaging/install.sh --code <the code> --agent quality-data-agent \\\n  \
+         --index-key index-key.pem --machine-name NAME [install.sh's other options]"
+    );
+    Ok(())
 }
 
 fn sign_enrolment(args: &Args) -> Result<(), String> {
