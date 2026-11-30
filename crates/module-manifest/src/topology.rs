@@ -25,6 +25,21 @@ pub const RESERVED_ROLES: &[&str] = &["app", "updater"];
 pub struct Topology {
     #[serde(default)]
     pub roles: Vec<Role>,
+    /// Services every approved machine runs, whatever its role (decision
+    /// 0019 point 5).
+    #[serde(default)]
+    pub every_machine: Option<EveryMachine>,
+}
+
+/// `topology.every_machine`: the services the core hands to every approved
+/// machine as one more role of the module; the master runs them with the
+/// module's other services.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EveryMachine {
+    /// Services of the module's `compose.yml`, none of a role's: a machine
+    /// of that role would run it twice.
+    pub services: Vec<String>,
 }
 
 /// A machine role and the services it runs.
@@ -129,7 +144,31 @@ pub(crate) fn validate(
         check_unique(&what, r.services.iter().map(String::as_str))?;
         check_secrets(r, required)?;
     }
-    check_unique("topology.roles", t.roles.iter().map(|r| r.name.as_str()))
+    check_unique("topology.roles", t.roles.iter().map(|r| r.name.as_str()))?;
+    check_every_machine(t)
+}
+
+/// 1 to [`MAX_ROLE_SERVICES`] services, each once and in no role.
+fn check_every_machine(t: &Topology) -> Result<(), ManifestError> {
+    let Some(e) = &t.every_machine else {
+        return Ok(());
+    };
+    let what = "topology.every_machine services";
+    if e.services.is_empty() || e.services.len() > MAX_ROLE_SERVICES {
+        return Err(invalid(format!(
+            "{what}: 1 to {MAX_ROLE_SERVICES} services"
+        )));
+    }
+    for s in &e.services {
+        check_service(what, s)?;
+        if let Some(r) = t.roles.iter().find(|r| r.services.contains(s)) {
+            return Err(invalid(format!(
+                "{what}: {s:?} is also a service of the role {:?}",
+                r.name
+            )));
+        }
+    }
+    check_unique(what, e.services.iter().map(String::as_str))
 }
 
 /// At most [`MAX_ROLE_SECRETS`], each `[A-Za-z0-9._-]`, 1 to 64, once;

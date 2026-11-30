@@ -131,7 +131,9 @@ pub(crate) fn validate_secrets(s: &Secrets) -> Result<(), ManifestError> {
                 g.name
             )));
         }
-        if ISSUED_SECRETS.contains(&g.name.as_str()) {
+        if ISSUED_SECRETS.contains(&g.name.as_str())
+            || g.name.starts_with(crate::stores::STORE_SECRET_PREFIX)
+        {
             return Err(invalid(format!(
                 "secrets.generate: {:?} is a file the agent issues",
                 g.name
