@@ -19,7 +19,7 @@
 resource "aws_security_group" "machine" {
   for_each    = var.machines
   name        = "${var.project}-${each.key}"
-  description = "Test installation ${each.key}: SSH from one address; the listed ports from the other machines' groups"
+  description = "Test installation ${each.key}: SSH from one address; the listed ports from the other machine groups"
   vpc_id      = aws_vpc.test.id
   tags        = { Name = "${var.project}-${each.key}" }
 }
