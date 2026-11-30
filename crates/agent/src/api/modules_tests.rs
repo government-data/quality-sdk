@@ -194,3 +194,31 @@ fn the_removal_refusals_are_read_and_a_bad_answer_is_an_error() {
     assert!(api(&base).removal_refusals("engine-x").is_err());
     assert!(api(&base).removal_refusals("../x").is_err());
 }
+
+#[test]
+fn a_module_s_gates_are_read_and_a_bad_answer_is_an_error() {
+    let answer = r#"{"roles":{"lake":{"name":"lake-1","address":"10.0.1.11"}}}"#;
+    let (base, sent) = server(&[("GET /updater/v1/modules/lake-x/gates", 200, answer)]);
+    let got = api(&base).gates("lake-x").unwrap();
+    assert_eq!(got.roles["lake"].name, "lake-1");
+    assert_eq!(got.roles["lake"].address, "10.0.1.11");
+    assert_eq!(
+        sent.lock().unwrap()[0].1,
+        "/updater/v1/modules/lake-x/gates"
+    );
+    let (base, _) = server(&[("GET /updater/v1/modules/lake-x/gates", 200, "{}")]);
+    assert!(api(&base).gates("lake-x").unwrap().roles.is_empty());
+    let (base, _) = server(&[(
+        "GET /updater/v1/modules/lake-x/gates",
+        200,
+        r#"{"roles":7}"#,
+    )]);
+    assert!(api(&base).gates("lake-x").is_err());
+    let (base, _) = server(&[(
+        "GET /updater/v1/modules/lake-x/gates",
+        404,
+        r#"{"error":"no"}"#,
+    )]);
+    assert!(api(&base).gates("lake-x").is_err());
+    assert!(api(&base).gates("../x").is_err());
+}

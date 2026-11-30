@@ -7,6 +7,7 @@
 //!   path: /docs          # one segment, not one the core uses
 //!   service: web         # a service of the module's compose
 //!   port: 8080
+//!   via: gate            # optional: the service runs on a role machine
 //! auth: forward          # forward | oidc
 //! menu:
 //!   label: { en: User guide, es: Guía de usuario }
@@ -43,6 +44,28 @@ pub struct Route {
     pub path: String,
     pub service: String,
     pub port: u16,
+    /// How the core's Traefik reaches `service`; left out, on the master's
+    /// network (decision 0009, amendment of 2026-11-30).
+    #[serde(default)]
+    pub via: Option<Via>,
+}
+
+/// How a route reaches a service that does not run on the master.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Via {
+    /// Through the gate of a machine of the module's role that runs
+    /// `service`: `https://<its address>:<port>`, verified under the
+    /// machine's name against the installation's CA, the master's machine
+    /// certificate presented.
+    Gate,
+}
+
+impl Route {
+    /// Whether it reaches its service through a role machine's gate.
+    pub fn via_gate(&self) -> bool {
+        self.via == Some(Via::Gate)
+    }
 }
 
 /// How a person gets through the module's route.
@@ -135,6 +158,36 @@ fn validate_route(route: &Route) -> Result<(), ManifestError> {
         return Err(invalid("route.port: 1 to 65535".into()));
     }
     Ok(())
+}
+
+/// A route `via: gate` needs a `topology` role that runs its service: the
+/// first such role is the one whose machine it reaches.
+pub(crate) fn validate_via(
+    route: Option<&Route>,
+    topology: Option<&crate::Topology>,
+) -> Result<(), ManifestError> {
+    let Some(route) = route.filter(|r| r.via_gate()) else {
+        return Ok(());
+    };
+    if gate_role(route, topology).is_none() {
+        return Err(invalid(format!(
+            "route.via gate: no topology role runs the service {:?}",
+            route.service
+        )));
+    }
+    Ok(())
+}
+
+/// The role whose machine a `via: gate` route reaches: the first in
+/// `topology` that runs its service.
+pub fn gate_role<'a>(
+    route: &Route,
+    topology: Option<&'a crate::Topology>,
+) -> Option<&'a crate::Role> {
+    topology?
+        .roles
+        .iter()
+        .find(|r| r.services.iter().any(|s| s == &route.service))
 }
 
 fn validate_menu(menu: &Menu, route: &Route) -> Result<(), ManifestError> {

@@ -197,6 +197,34 @@ pub fn sync_machine_files(paths: &Paths) {
     }
 }
 
+/// The routes of modules served through a role machine's gate (decision
+/// 0009, amendment of 2026-11-30), written again from the core's machines
+/// before each round; nothing is asked when no installed module has one.
+pub fn sync_gate_routes(paths: &Paths) {
+    let compose = DockerCompose::new(paths);
+    let api = std::cell::OnceCell::new();
+    let gates = |module: &str| {
+        let api = api.get_or_init(|| {
+            Config::load(&paths.config_file()).and_then(|config| {
+                let settings = config
+                    .api
+                    .ok_or_else(|| format!("{}: no [api] url", paths.config_file().display()))?;
+                UpdaterApi::from_settings(&settings, paths)
+            })
+        });
+        api.as_ref().map_err(Clone::clone)?.gates(module)
+    };
+    match compose.sync_gate_routes(&gates) {
+        Ok(None) => {}
+        Ok(Some(failed)) => {
+            for (module, err) in failed {
+                tracing::warn!(%module, "its route through the gate is not up to date: {err}");
+            }
+        }
+        Err(err) => tracing::warn!("the routes through a gate were not looked at: {err}"),
+    }
+}
+
 /// The agent's lock, held while it lives: one agent per installation.
 pub fn lock(paths: &Paths) -> Result<File, String> {
     let path = paths.data_dir().join("updater/agent.lock");
