@@ -9,7 +9,9 @@
 # qd refused), the agent enrolling (--sdk refused), and an .env from before the
 # core's new names or QD_TLS_MODE refused, and --code (decision 0018): the
 # code's fields, an option that differs, an index key that is not the
-# code's, a code the agent refuses, another installation's agent.toml.
+# code's, a code the agent refuses, another installation's agent.toml;
+# the server's address (--address, or the default route's source address)
+# and a run that changes the .env recreating the core's services.
 #
 #   packaging/install_test.sh
 set -euo pipefail
@@ -79,6 +81,14 @@ esac
 [[ -s "$QD_TEST_ROOT/etc/quality-data/internal/certificate.pem" ]] || exit 3
 rm -f "$upd/install.json"
 EOF
+# The default route: QD_TEST_ROUTE=none has none.
+cat >"$FAKES/ip" <<'EOF'
+#!/usr/bin/env bash
+[[ "$*" == "-4 route get 1.1.1.1" ]] || exit 2
+[[ "${QD_TEST_ROUTE:-}" != none ]] || { echo "RTNETLINK answers: Network is unreachable" >&2; exit 2; }
+echo "1.1.1.1 via 10.0.0.1 dev eth0 src ${QD_TEST_ROUTE:-10.0.0.9} uid 0"
+echo "    cache"
+EOF
 # No waiting between app-machine's tries.
 printf '#!/bin/sh\n' >"$FAKES/sleep"
 # Docker's apt repository: installing docker-ce makes QD_DOCKER_BIN.
@@ -142,6 +152,11 @@ run "${ARGS[@]}" --channel nightly
 check "a channel other than stable or patch is refused" test "$rc" = 2
 run "${ARGS[@]}" --address app.example
 check "an --address that is not an IP address is refused" bash -c "test $rc = 2 && grep -q -- '--address' '$WORK/out'"
+run "${ARGS[@]}" --address 10.80.0.300
+check "an --address with an octet above 255 is refused" bash -c "test $rc = 2 && grep -q 'not an IP address' '$WORK/out'"
+QD_TEST_ROUTE=none run "${ARGS[@]}"
+check "no --address and no default route: refused (2), naming --address, nothing laid out" bash -c \
+  "test $rc = 2 && grep -q -- '--address IP' '$WORK/out' && ! test -e '$ROOT/etc/quality-data'"
 refused() { # refused NAME TEXT ARGS...: exit 2, saying TEXT
   run "${ARGS[@]}" "${@:3}"
   check "$1" bash -c "test $rc = 2 && grep -q -- '$2' '$WORK/out'"
@@ -343,10 +358,45 @@ check "the same certificate again: Traefik is not recreated" bash -c \
   "test $rc = 0 && ! grep -q 'force-recreate' '$WORK/log'"
 : >"$WORK/log"
 run "${ARGS[@]}" --tls-mode acme --acme-email ops@quality.example
-check "--tls-mode acme: the .env's two lines, the rest kept, Traefik recreated" bash -c \
+check "--tls-mode acme: the .env's two lines, the rest kept, the core's services recreated" bash -c \
   "test $rc = 0 && grep -qx 'QD_TLS_MODE=acme' '$MOD/.env' && grep -qx 'ACME_EMAIL=ops@quality.example' '$MOD/.env' &&
    grep -Ev '^(QD_TLS_MODE|ACME_EMAIL)=' '$MOD/.env' | cmp -s - <(grep -Ev '^(QD_TLS_MODE|ACME_EMAIL)=' '$WORK/env.before') &&
-   grep -q 'force-recreate traefik' '$WORK/log'"
+   grep -q 'up --detach --no-build --no-deps traefik api web' '$WORK/log' && grep -q 'systemctl restart' '$WORK/out'"
+
+# --- the server's address: derived, kept, changed ----------------------------------
+
+run "${ARGS[@]}" # back to the file certificate source
+cp "$MOD/.env" "$WORK/env.file"
+check "an installed .env's address is kept without --address, not derived" bash -c \
+  "grep -qx 'QD_CORE_ADDRESS=10.0.0.5' '$MOD/.env' && ! grep -q 'no --address' '$WORK/out'"
+: >"$WORK/log"
+run "${ARGS[@]}" --address 10.80.0.10
+check "a new --address on the installed server: the .env's line, the rest kept" bash -c \
+  "test $rc = 0 && grep -qx 'QD_CORE_ADDRESS=10.80.0.10' '$MOD/.env' &&
+   grep -v '^QD_CORE_ADDRESS=' '$MOD/.env' | cmp -s - <(grep -v '^QD_CORE_ADDRESS=' '$WORK/env.file')"
+check "  ... the core's services that read it are recreated by Compose, not forced" bash -c \
+  "grep -q 'env-file $MOD/.env up --detach --no-build --no-deps traefik api web\$' '$WORK/log' && ! grep -q 'force-recreate' '$WORK/log'"
+check "  ... and the agent is restarted, to hand the new API the registry token" \
+  grep -q 'systemctl restart quality-data-agent' "$WORK/out"
+: >"$WORK/log"
+run "${ARGS[@]}" --address 10.80.0.10
+check "the same --address again: nothing recreated, the agent not restarted" bash -c \
+  "test $rc = 0 && ! grep -q 'up --detach' '$WORK/log' && ! grep -q 'restart' '$WORK/out'"
+# As on the pilot: installed with no address. Run again without --address,
+# the default route's source address fills it and the API is recreated.
+sed -i 's/^QD_CORE_ADDRESS=.*/QD_CORE_ADDRESS=/' "$MOD/.env"
+: >"$WORK/log"
+run "${ARGS[@]}"
+check "an installed .env with no address: the default route's, said so, the API recreated" bash -c \
+  "test $rc = 0 && grep -qx 'QD_CORE_ADDRESS=10.0.0.9' '$MOD/.env' && grep -q 'no --address: using 10.0.0.9' '$WORK/out' &&
+   grep -q 'no-deps traefik api web' '$WORK/log' && grep -q 'systemctl restart' '$WORK/out'"
+new_root derived
+: >"$WORK/log"
+run "${ARGS[@]}" --certificate "$WORK/certificate.pem"
+check "a new install without --address: the default route's source address, said so" bash -c \
+  "test $rc = 0 && grep -qx 'QD_CORE_ADDRESS=10.0.0.9' '$MOD/.env' && grep -q 'no --address: using 10.0.0.9' '$WORK/out'"
+check "  ... nothing recreated nor restarted outside the agent's install" bash -c \
+  "! grep -q 'no-deps traefik' '$WORK/log' && ! grep -q 'systemctl restart' '$WORK/out'"
 
 # --- cut after ca-init (PostgreSQL does not start), run again -----------------------
 
