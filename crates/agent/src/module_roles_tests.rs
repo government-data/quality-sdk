@@ -84,6 +84,20 @@ fn a_role_gets_the_images_of_its_services() {
         roles[1].images,
         [format!("r.example/lake/gate@sha256:{}", digest('b'))]
     );
+    // No secrets.uid: root's.
+    assert_eq!((roles[0].uid, roles[1].uid), (0, 0));
+}
+
+#[test]
+fn each_role_carries_the_manifest_s_secrets_uid() {
+    let m = Manifest::parse(
+        "name: lake-rustfs\nversion: 0.2.1\nsecrets: { uid: 10001 }\ntopology:\n  roles:\n\
+         \x20   - { name: lake, services: [rustfs, gate, admin], strategy: all }\n",
+    )
+    .unwrap();
+    let roles = derive("lake-rustfs", &m, COMPOSE, &env(), &Fake::default());
+    assert_eq!(roles.len(), 1);
+    assert_eq!(roles[0].uid, 10001);
 }
 
 #[test]

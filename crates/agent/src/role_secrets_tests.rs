@@ -19,6 +19,7 @@ fn told(name: &str) -> ModuleRole {
         images: Vec::new(),
         files: Vec::new(),
         env: BTreeMap::new(),
+        uid: 0,
     }
 }
 

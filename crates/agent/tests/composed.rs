@@ -147,6 +147,7 @@ impl Compose for FakeCompose {
                 images: Vec::new(),
                 files: Vec::new(),
                 env: BTreeMap::new(),
+                uid: 0,
             })
             .collect()
     }

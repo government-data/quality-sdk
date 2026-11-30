@@ -9,6 +9,8 @@
 //! [`MAX_MODULE_BYTES`] for the module, none of its roles is told. Each
 //! role carries `env`, the `IMAGE_*` values its `compose.yml` reads (ruling
 //! 44); its declared secrets go to the core apart ([`crate::role_secrets`]).
+//! Each role carries `uid`, the manifest's `secrets.uid`, which owns what
+//! the role's machine hands its containers (ruling C1).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -31,6 +33,11 @@ pub struct ModuleRole {
     /// not secret.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub env: BTreeMap<String, String>,
+    /// The uid the module's containers run as, its manifest's
+    /// `secrets.uid` (0 when it sets none): the owner of the role's copy of
+    /// its machine's certificate and of its secrets on the machine
+    /// (decision 0013, ruling C1).
+    pub uid: u32,
 }
 
 /// The most `IMAGE_*` values a role carries.
@@ -84,6 +91,7 @@ pub fn derive(
                     images,
                     files,
                     env: image_env.clone()?,
+                    uid: manifest.secrets.uid,
                 })
             });
             made.map_err(|why| {
