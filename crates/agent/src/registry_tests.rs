@@ -31,6 +31,10 @@ struct FakeCore {
     features: Vec<&'static str>,
     refuses: Cell<bool>,
     handed: RefCell<Vec<RegistryToken>>,
+    /// What `GET /updater/v1/version` says of the token.
+    holds: Cell<Option<bool>>,
+    /// It does not answer `GET /updater/v1/version`.
+    silent: Cell<bool>,
 }
 
 impl TokenSink for FakeCore {
@@ -46,6 +50,12 @@ impl TokenSink for FakeCore {
         self.handed.borrow_mut().push(token.clone());
         Ok(())
     }
+    fn holds_token(&self) -> Result<Option<bool>, String> {
+        if self.silent.get() {
+            return Err("GET /updater/v1/version: no answer".into());
+        }
+        Ok(self.holds.get())
+    }
 }
 
 fn ecr() -> FakeEcr {
@@ -58,6 +68,7 @@ fn ecr() -> FakeEcr {
 fn core() -> FakeCore {
     FakeCore {
         features: vec![Features::REGISTRY_CREDENTIALS],
+        holds: Cell::new(Some(true)),
         ..FakeCore::default()
     }
 }
@@ -157,4 +168,66 @@ fn the_password_is_never_printed() {
     let printed = format!("{token:?}");
     assert!(printed.contains("1.dkr.ecr.us-east-1.amazonaws.com"));
     assert!(!printed.contains(PASSWORD));
+}
+
+#[test]
+fn a_token_the_core_lost_while_valid_is_handed_again_at_once() {
+    let (supply, ecr, core) = (Supply::default(), ecr(), core());
+    assert!(!supply.lost(at(0, 0), &core), "nothing handed yet");
+    supply.supply_if_due(at(0, 0), &ecr, &core);
+    assert!(!supply.lost(at(0, 1), &core), "the core holds it");
+    core.holds.set(Some(false));
+    assert!(supply.lost(at(0, 2), &core), "its API restarted");
+    assert!(
+        !supply.lost(at(0, 2), &core),
+        "not missed again before another is handed"
+    );
+    assert!(matches!(
+        supply.supply_if_due(at(0, 2), &ecr, &core),
+        Supplied::Handed(_)
+    ));
+    assert_eq!(core.handed.borrow().len(), 2);
+}
+
+#[test]
+fn a_core_that_does_not_say_or_answer_or_forgot_an_expiring_token_has_not_lost_it() {
+    let (supply, ecr, core) = (Supply::default(), ecr(), core());
+    supply.supply_if_due(at(0, 0), &ecr, &core);
+    core.holds.set(None);
+    assert!(!supply.lost(at(0, 1), &core), "it does not say");
+    core.holds.set(Some(false));
+    core.silent.set(true);
+    assert!(!supply.lost(at(0, 1), &core), "it does not answer");
+    core.silent.set(false);
+    assert!(
+        !supply.lost(at(11, 56), &core),
+        "it expires within the margin: forgotten at its expiry"
+    );
+    assert_eq!(
+        supply.supply_if_due(at(1, 0), &ecr, &core),
+        Supplied::NotDue,
+        "not lost: the schedule stands"
+    );
+}
+
+#[test]
+fn a_failed_hand_after_a_loss_is_not_missed_again_until_one_is_handed() {
+    let (supply, ecr, core) = (Supply::default(), ecr(), core());
+    supply.supply_if_due(at(0, 0), &ecr, &core);
+    core.holds.set(Some(false));
+    assert!(supply.lost(at(1, 0), &core));
+    ecr.fails.set(true);
+    assert!(matches!(
+        supply.supply_if_due(at(1, 0), &ecr, &core),
+        Supplied::Failed(_)
+    ));
+    assert!(
+        !supply.lost(at(1, 1), &core),
+        "the retry waits its 10 minutes"
+    );
+    ecr.fails.set(false);
+    assert!(matches!(
+        supply.supply_if_due(at(1, 10), &ecr, &core),
+        Supplied::Handed(_)
+    ));
 }

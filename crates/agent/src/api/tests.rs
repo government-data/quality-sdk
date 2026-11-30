@@ -445,6 +445,25 @@ fn the_registry_token_is_put_and_a_refusal_does_not_repeat_it() {
 }
 
 #[test]
+fn whether_the_core_holds_a_registry_token_is_read_from_its_version() {
+    use crate::registry::TokenSink;
+    let held = r#"{"version":"1.3.10","features":[],"registry_token":true}"#;
+    let (base, _) = server(&[("GET /updater/v1/version", 200, held)]);
+    assert_eq!(api(&base).holds_token(), Ok(Some(true)));
+    let none = r#"{"version":"1.3.10","features":[],"registry_token":false}"#;
+    let (base, _) = server(&[("GET /updater/v1/version", 200, none)]);
+    assert_eq!(api(&base).holds_token(), Ok(Some(false)));
+    let older = r#"{"version":"1.3.9","features":[]}"#;
+    let (base, _) = server(&[("GET /updater/v1/version", 200, older)]);
+    assert_eq!(
+        api(&base).holds_token(),
+        Ok(None),
+        "an older core does not say"
+    );
+    assert!(api(&closed()).holds_token().is_err());
+}
+
+#[test]
 fn a_module_s_role_secrets_are_put_and_an_error_names_no_value() {
     use crate::module_secrets::Secret;
     use crate::role_secrets::RoleSecrets;

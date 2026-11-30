@@ -114,6 +114,25 @@ pub fn supply_registry(
     }
 }
 
+/// Whether quality-data lost the registry's token handed while it was
+/// still valid (its API restarted outside an update, decision 0021): then
+/// the token is due at once and the caller tells the modules anew, so their
+/// roles' secrets, kept in memory too, are handed again.
+pub fn registry_lost(
+    supply: &crate::registry::Supply,
+    registry: &(crate::aws::ecr::Ecr, UpdaterApi),
+    now: chrono::DateTime<chrono::Utc>,
+) -> bool {
+    let lost = supply.lost(now, &registry.1);
+    if lost {
+        tracing::info!(
+            "quality-data holds no registry token (its API restarted): \
+             the modules and the token are handed again"
+        );
+    }
+    lost
+}
+
 /// The audit events the core has not taken yet, sent in order (decision
 /// 0009): at start and before each round while any waits.
 pub fn flush_audit(paths: &Paths) {
