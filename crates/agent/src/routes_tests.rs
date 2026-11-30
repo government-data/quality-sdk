@@ -158,3 +158,55 @@ fn a_module_the_core_calls_gets_a_router_on_the_internal_entry_point() {
         assert!(called_inside(&m), "{rest}");
     }
 }
+
+const HOSTS: &str = "internal_hosts:\n  - { prefix: mimir, service: gate, port: 8443 }\n  - { prefix: loki, service: gate, port: 8444 }\n";
+
+#[test]
+fn internal_hosts_are_tcp_routers_passed_through_on_websecure() {
+    let dir = root("hosts");
+    let with_route = manifest(
+        "observability",
+        &format!(
+            "route: {{ path: /grafana, service: grafana, port: 3000 }}\nauth: forward\n{HOSTS}"
+        ),
+    );
+    let without = manifest(
+        "other",
+        "internal_hosts:\n  - { prefix: trino, service: proxy, port: 8443 }\n",
+    );
+    let installed = vec![
+        ("observability".to_string(), with_route),
+        ("other".to_string(), without),
+    ];
+    sync(&dir, &installed).unwrap();
+    let text = std::fs::read_to_string(dir.join("module-observability.yml")).unwrap();
+    for line in [
+        "    module-observability:",
+        "tcp:",
+        "    module-observability-mimir:",
+        "      rule: \"HostSNI(`mimir.{{ env \"INTERNAL_DOMAIN\" | default \"internal.localhost\" }}`)\"",
+        "      entryPoints: [websecure]",
+        "        passthrough: true",
+        "          - address: \"observability-gate:8443\"",
+        "          - address: \"observability-gate:8444\"",
+    ] {
+        assert!(text.lines().any(|l| l == line), "{line}\n---\n{text}");
+    }
+    // Traefik renders the template before it reads the YAML: the TCP
+    // part is a top-level key after the HTTP one.
+    assert!(
+        text.contains("\ntcp:\n  routers:\n")
+            && text.contains("\n  services:\n    module-observability-mimir:")
+    );
+    let other = std::fs::read_to_string(dir.join("module-other.yml")).unwrap();
+    assert!(
+        other.contains("module-other-trino") && !other.contains("http:"),
+        "{other}"
+    );
+    sync(&dir, &[]).unwrap();
+    assert!(
+        !dir.join("module-other.yml").exists(),
+        "removed with the module"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

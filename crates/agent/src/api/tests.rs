@@ -302,6 +302,36 @@ fn a_module_says_the_capabilities_it_provides_and_none_is_not_sent() {
 }
 
 #[test]
+fn a_module_tells_its_internal_hosts_and_its_capabilities_properties() {
+    let observability = module_manifest::Manifest::parse(
+        "name: observability\nversion: 0.1.0\nprovides:\n  capabilities:\n    \
+         - { name: metrics, version: 1, protocols: [prometheus-query],\n        \
+         properties: { host-prefix: mimir, query-path: /prometheus } }\n\
+         internal_hosts:\n  - { prefix: mimir, service: gate, port: 8443 }\n",
+    )
+    .unwrap();
+    let m = InstalledModule::new(
+        "observability",
+        "0.1.0",
+        Some(&observability),
+        &Features::default(),
+    );
+    let body = serde_json::to_value(&m).unwrap();
+    assert_eq!(
+        body["internal_hosts"],
+        json!([{ "prefix": "mimir", "service": "gate", "port": 8443 }])
+    );
+    assert_eq!(
+        body["capabilities"],
+        json!([{ "name": "metrics", "version": 1,
+            "properties": { "host-prefix": "mimir", "query-path": "/prometheus" } }])
+    );
+    let docs = InstalledModule::new("docs", "0.2.0", None, &Features::default());
+    let body = serde_json::to_value(&docs).unwrap();
+    assert!(body.get("internal_hosts").is_none() && body.get("capabilities").is_none());
+}
+
+#[test]
 fn a_module_s_roles_are_sent_as_the_core_reads_them_and_none_is_not_sent() {
     use crate::module_roles::ModuleRole;
     let mut m = InstalledModule::new("lake-rustfs", "0.2.1", None, &Features::default());
@@ -318,6 +348,7 @@ fn a_module_s_roles_are_sent_as_the_core_reads_them_and_none_is_not_sent() {
         )],
         env: [("IMAGE_RUSTFS".to_string(), image.clone())].into(),
         uid: 10001,
+        every_machine: false,
     }];
     let body = serde_json::to_value(&m).unwrap();
     assert_eq!(

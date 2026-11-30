@@ -38,7 +38,14 @@ pub struct ModuleRole {
     /// its machine's certificate and of its secrets on the machine
     /// (decision 0013, ruling C1).
     pub uid: u32,
+    /// The manifest's `topology.every_machine`: the core hands it to every
+    /// approved machine, whatever its role (decision 0019 point 5).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub every_machine: bool,
 }
+
+/// The name the `every_machine` role is told under: no certificate's.
+pub const EVERY_MACHINE_ROLE: &str = "every-machine";
 
 /// The most `IMAGE_*` values a role carries.
 pub const MAX_ROLE_ENV: usize = 32;
@@ -78,9 +85,16 @@ pub fn derive(
     };
     let env = variables(env);
     let image_env = image_env(compose, &env);
+    let every = topology.every_machine.as_ref().map(|e| Role {
+        name: EVERY_MACHINE_ROLE.into(),
+        services: e.services.clone(),
+        strategy: module_manifest::Strategy::All,
+        secrets: Vec::new(),
+    });
     let told: Vec<ModuleRole> = topology
         .roles
         .iter()
+        .chain(every.iter())
         .filter_map(|role| {
             let made = images(role, &services, &env).and_then(|images| {
                 let files = files(role, &services, compose, package)?;
@@ -92,6 +106,7 @@ pub fn derive(
                     files,
                     env: image_env.clone()?,
                     uid: manifest.secrets.uid,
+                    every_machine: every.as_ref().is_some_and(|e| std::ptr::eq(e, role)),
                 })
             });
             made.map_err(|why| {
