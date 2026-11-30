@@ -17,8 +17,18 @@
 #
 # Ports, on 127.0.0.1 only: QS_VERIFY_PORT (websecure, default 18443) and
 # QS_VERIFY_INTERNAL_PORT (internal, default 19443). The names: containers
-# qs-verify-core-*, the Compose project `quality-data`, and the fixed network
-# data-quality-edge the modules join; it refuses to start if any exists.
+# qs-verify-core-*, the Compose project `quality-data`, and the network the
+# modules join, data-quality-edge or QS_VERIFY_EDGE (when a development
+# stack holds that name); it refuses to start if any exists.
+#
+# Optional, set by the caller before core_up: CORE_API_ARGS (an array of
+# more `docker run` arguments for the API), CORE_ENTRYPOINTS (more lines of
+# Traefik's entryPoints), and CORE_APP_MACHINE=1: the master's machine of
+# role `app` made by `server app-machine` as the installer does, named
+# INTERNAL_DOMAIN (then one label, as a machine name is:
+# QS_VERIFY_INTERNAL_DOMAIN), its files (ca.crt, machine.pem, …) in
+# $WORK/app and its certificate Traefik's on the internal entry point, as
+# in an installation.
 #
 # Sets: R (the installation's root), CORE (quality-data's folder), WEB (the
 # web origin), API_URL (the agent's `updater/v1` base), ADMIN_EMAIL and
@@ -28,9 +38,9 @@
 PORT="${QS_VERIFY_PORT:-18443}"
 IPORT="${QS_VERIFY_INTERNAL_PORT:-19443}"
 DOMAIN=qd.qs-verify.test
-INTERNAL_DOMAIN=qs-verify-internal.test
+INTERNAL_DOMAIN="${QS_VERIFY_INTERNAL_DOMAIN:-qs-verify-internal.test}"
 CN=qs-verify-core
-EDGE=data-quality-edge
+EDGE="${QS_VERIFY_EDGE:-data-quality-edge}"
 WEB="https://$DOMAIN:$PORT"
 API_URL="https://$INTERNAL_DOMAIN:$IPORT/api"
 ADMIN_EMAIL=admin@qs-verify.test
@@ -58,7 +68,7 @@ core_down() {
   fi
   docker rm -f "$CN-traefik" "$CN-api" >/dev/null 2>&1
   docker network rm "$EDGE" "$CN-net" >/dev/null 2>&1
-  as_root "rm -rf -- '${WORK:?}/root' '${WORK:?}/ca' '${WORK:?}/updater' '${WORK:?}/secrets'" >/dev/null 2>&1
+  as_root "rm -rf -- '${WORK:?}/root' '${WORK:?}/ca' '${WORK:?}/updater' '${WORK:?}/secrets' '${WORK:?}/app'" >/dev/null 2>&1
 }
 
 core_preflight() {
@@ -141,6 +151,15 @@ EOF
   core_secret ed25519 >"$WORK/secrets/oidc-signing-key"
   core_secret p256 >"$WORK/secrets/oidc-signing-key-es256"
   as_root "chown 65532:65532 '$WORK/secrets'/* && chmod 0400 '$WORK/secrets'/*"
+  # Before the API, which reads its certificate at start.
+  if [ "${CORE_APP_MACHINE:-}" = 1 ]; then
+    mkdir -p "$WORK/app" && as_root "chown 65532:65532 '$WORK/app'"
+    docker run --rm --network "$CN-net" -e "DATABASE_URL=$db" -e CA_CERT_FILE=/run/qd-ca/ca.crt \
+      -e CA_KEY_FILE=/run/qd-ca/ca.key -v "$WORK/ca:/run/qd-ca:ro" -v "$WORK/app:/run/qd-app" \
+      --entrypoint /usr/local/bin/server "$QD_API_IMAGE" app-machine --name "$INTERNAL_DOMAIN" \
+      --dir /run/qd-app >"$WORK/app.log" 2>&1 || { echo "app-machine: $(tail -2 "$WORK/app.log")"; return 1; }
+    as_root "chown -R $(id -u) '$WORK/app' && chmod 0755 '$WORK/app' && chmod 0644 '$WORK/app'/*"
+  fi
   local apienv=(-e APP_HOST=0.0.0.0 -e APP_PORT=8080 -e "DATABASE_URL=$db"
     -e "APP_PUBLIC_URL=$WEB" -e "OAUTH_REDIRECT_BASE=$WEB/api" -e "INTERNAL_DOMAIN=$INTERNAL_DOMAIN"
     -e "TRAEFIK_INTERNAL_PORT=$IPORT" -e INTERNAL_CLIENT_CERT_HEADER=trusted
@@ -148,7 +167,7 @@ EOF
     -e "SETTINGS_ENCRYPTION_KEY=$settings" -e OIDC_SIGNING_KEY_FILE=/run/secrets/oidc-signing-key
     -e OIDC_SIGNING_KEY_ES256_FILE=/run/secrets/oidc-signing-key-es256 -v "$WORK/secrets:/run/secrets:ro"
     -e "ADMIN_BOOTSTRAP_EMAIL=$ADMIN_EMAIL" -e "ADMIN_BOOTSTRAP_PASSWORD=$ADMIN_PASSWORD"
-    -e OBS_VM=qs-verify -v "$WORK/ca:/run/qd-ca:ro")
+    -e OBS_VM=qs-verify -v "$WORK/ca:/run/qd-ca:ro" ${CORE_API_ARGS[@]+"${CORE_API_ARGS[@]}"})
   docker run -d --name "$CN-api" --network "$CN-net" --network-alias api "${apienv[@]}" \
     "$QD_API_IMAGE" >/dev/null
   local up=""
@@ -191,6 +210,10 @@ EOF
   core_file infra/traefik/dynamic/middlewares.yml "$WORK/traefik/middlewares.yml"
   core_file infra/traefik/internal.yml "$CORE/internal/internal.yml"
   cp "$WORK/traefik/machines-ca.crt" "$WORK/traefik/internal.crt" "$WORK/traefik/internal.key" "$CORE/internal/"
+  if [ "${CORE_APP_MACHINE:-}" = 1 ]; then
+    cp "$WORK/app/machine.crt" "$CORE/internal/internal.crt"
+    cp "$WORK/app/machine.key" "$CORE/internal/internal.key"
+  fi
   cat >"$CORE/internal/core.yml" <<EOF
 tls:
   certificates:
@@ -214,6 +237,7 @@ entryPoints:
   websecure: { address: ":$PORT" }
   internal: { address: ":$IPORT" }
   traefik: { address: ":8080" }
+${CORE_ENTRYPOINTS:-}
 ping: {}
 providers:
   file: { directory: /etc/traefik/dynamic, watch: true }
