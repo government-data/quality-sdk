@@ -24,6 +24,7 @@ pub mod install;
 pub mod installed_module;
 pub mod machine_copies;
 pub mod manifests;
+pub mod menu_icon;
 pub mod module_data;
 pub mod module_database;
 pub mod module_events;

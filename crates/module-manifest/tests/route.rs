@@ -119,3 +119,35 @@ fn auth_is_forward_or_oidc() {
     assert!(manifest(&format!("{ROUTE}auth: basic\n")).is_err());
     assert!(manifest(&format!("{ROUTE}auth: Forward\n")).is_err());
 }
+
+#[test]
+fn a_menu_names_its_icon_an_svg_of_the_package() {
+    let with =
+        |icon: &str| format!("{ROUTE}menu: {{ label: {{ en: Guide, es: Guía }}, icon: {icon} }}\n");
+    let m = manifest(&with("icon.svg")).unwrap();
+    assert_eq!(m.menu.unwrap().icon.as_deref(), Some("icon.svg"));
+    assert_eq!(
+        manifest(&with("assets/menu-icon.svg"))
+            .unwrap()
+            .menu
+            .unwrap()
+            .icon
+            .as_deref(),
+        Some("assets/menu-icon.svg")
+    );
+    for bad in [
+        "/icon.svg",
+        "../icon.svg",
+        "a/../icon.svg",
+        "icon.png",
+        "a//icon.svg",
+        "'i con.svg'",
+        "./icon.svg",
+    ] {
+        refused(&with(bad), "menu.icon");
+    }
+    let without = manifest(&format!(
+        "{ROUTE}menu: {{ label: {{ en: Guide, es: Guía }} }}\n"
+    ));
+    assert_eq!(without.unwrap().menu.unwrap().icon, None);
+}

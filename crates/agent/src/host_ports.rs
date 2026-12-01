@@ -52,6 +52,11 @@ pub trait Compose {
     fn events(&self, _module: &str, _manifest: &Manifest) -> Option<ModuleEvents> {
         None
     }
+    /// The installed module's menu icon, checked (decision 0022), read from
+    /// its package.
+    fn menu_icon(&self, _module: &str, _manifest: &Manifest) -> Option<String> {
+        None
+    }
 }
 
 /// The database: back up, check the backup, restore.

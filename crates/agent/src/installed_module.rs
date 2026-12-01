@@ -118,6 +118,10 @@ pub struct ModuleMenu {
     /// The action a person must hold to see it (absent: everyone).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub requires: Option<String>,
+    /// Its icon, the checked SVG's text (decision 0022; absent: none). Set
+    /// by the host, which reads it from the package.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
 }
 
 /// A text in each language the web speaks.
@@ -156,6 +160,7 @@ impl InstalledModule {
                         es: path.es,
                     },
                     requires: menu.requires.clone(),
+                    icon: None,
                 }
             });
         Self {

@@ -12,6 +12,7 @@
 //! menu:
 //!   label: { en: User guide, es: Guía de usuario }
 //!   path: { en: /docs/, es: /docs/es/ }      # default: route.path + "/"
+//!   icon: icon.svg       # optional: an SVG of the package (decision 0022)
 //! ```
 
 use serde::{Deserialize, Serialize};
@@ -99,6 +100,10 @@ pub struct Menu {
     /// the link only, it is not access control.
     #[serde(default)]
     pub requires: Option<String>,
+    /// Its icon: an SVG file of the package, by its path in it (decision
+    /// 0022); the agent checks its content when it reads it.
+    #[serde(default)]
+    pub icon: Option<String>,
 }
 
 impl Menu {
@@ -208,7 +213,27 @@ fn validate_menu(menu: &Menu, route: &Route) -> Result<(), ManifestError> {
             )));
         }
     }
+    if let Some(icon) = &menu.icon {
+        if !is_icon_path(icon) {
+            return Err(invalid(format!(
+                "menu.icon {icon:?}: a relative path of the package ending in .svg"
+            )));
+        }
+    }
     Ok(())
+}
+
+/// A relative path inside the package to an `.svg` file: no leading `/`,
+/// no empty, `.` or `..` segment.
+fn is_icon_path(path: &str) -> bool {
+    path.len() <= MAX_PATH
+        && path.ends_with(".svg")
+        && path
+            .split('/')
+            .all(|s| !s.is_empty() && s != "." && s != "..")
+        && path
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '-' | '_' | '.'))
 }
 
 /// The route itself or a path under it, with no query, fragment, `..`, `.`
