@@ -184,16 +184,21 @@ fn a_machine_client_consumes_what_the_module_requires() {
 }
 
 #[test]
-fn an_unknown_key_or_algorithm_is_malformed() {
-    for text in [
-        bi_with("    alg: ES256\n", "    alg: RS256\n"),
-        bi_with("    alg: ES256\n", "    scopes: [openid]\n"),
-        bi_with("  machine:\n", "  robot:\n"),
+fn an_unknown_algorithm_is_malformed_and_an_unknown_key_ignored() {
+    let text = bi_with("    alg: ES256\n", "    alg: RS256\n");
+    assert!(
+        matches!(Manifest::parse(&text), Err(ManifestError::Malformed(_))),
+        "{text}"
+    );
+    for (text, key) in [
+        (
+            bi_with("    alg: ES256\n", "    scopes: [openid]\n"),
+            "oidc.people.scopes",
+        ),
+        (bi_with("  machine:\n", "  robot:\n"), "oidc.robot"),
     ] {
-        assert!(
-            matches!(Manifest::parse(&text), Err(ManifestError::Malformed(_))),
-            "{text}"
-        );
+        let m = Manifest::parse(&text).unwrap();
+        assert_eq!(m.unknown_keys, [key], "{text}");
     }
 }
 

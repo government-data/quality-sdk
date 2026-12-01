@@ -5,7 +5,6 @@ use serde::Deserialize;
 /// A module's data. A critical piece is backed up before every update; one
 /// that is not (a cache) is kept on remove but not backed up.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Data {
     #[serde(default)]
     pub databases: Vec<Database>,
@@ -17,7 +16,6 @@ pub struct Data {
 
 /// A database of the installation's PostgreSQL.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Database {
     pub name: String,
     /// The agent creates it, with the module's role (decision 0009).
@@ -29,7 +27,6 @@ pub struct Database {
 
 /// A Compose volume, read through a service whose container mounts it.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Volume {
     /// Names it in the backup.
     pub name: String,
@@ -71,7 +68,6 @@ pub enum Backup {
 
 /// A file under the module's directory (`/opt/quality-data/<module>/`).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Key {
     /// Relative to the module's directory.
     pub path: String,

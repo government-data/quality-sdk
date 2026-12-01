@@ -133,10 +133,10 @@ fn every_machine_names_services_of_no_role() {
     ));
     assert!(why.contains("also a service of the role \"lake\""), "{why}");
     let text = format!("{base}  every_machine: {{ services: [alloy], roles: [lake] }}\n");
-    assert!(matches!(
-        Manifest::parse(&text),
-        Err(ManifestError::Malformed(_))
-    ));
+    assert_eq!(
+        Manifest::parse(&text).unwrap().unknown_keys,
+        ["topology.every_machine.roles"]
+    );
 }
 
 #[test]
@@ -160,7 +160,6 @@ fn an_internal_host_is_one_label_a_service_and_a_port() {
     for hosts in [
         "  - { prefix: mimir, service: gate, port: 70000 }\n",
         "  - { prefix: mimir, service: gate }\n",
-        "  - { prefix: mimir, service: gate, port: 1, tls: true }\n",
     ] {
         assert!(
             matches!(
@@ -170,6 +169,11 @@ fn an_internal_host_is_one_label_a_service_and_a_port() {
             "{hosts}"
         );
     }
+    let tls = format!("{base}  - {{ prefix: mimir, service: gate, port: 1, tls: true }}\n");
+    assert_eq!(
+        Manifest::parse(&tls).unwrap().unknown_keys,
+        ["internal_hosts.0.tls"]
+    );
     let nine: String = (0..9)
         .map(|i| format!("  - {{ prefix: h{i}, service: gate, port: 1 }}\n"))
         .collect();

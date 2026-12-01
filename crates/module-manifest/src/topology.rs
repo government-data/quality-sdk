@@ -21,7 +21,6 @@ pub const RESERVED_ROLES: &[&str] = &["app", "updater"];
 
 /// `topology` in `module.yaml`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Topology {
     #[serde(default)]
     pub roles: Vec<Role>,
@@ -35,7 +34,6 @@ pub struct Topology {
 /// machine as one more role of the module; the master runs them with the
 /// module's other services.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct EveryMachine {
     /// Services of the module's `compose.yml`, none of a role's: a machine
     /// of that role would run it twice.
@@ -44,7 +42,6 @@ pub struct EveryMachine {
 
 /// A machine role and the services it runs.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Role {
     /// As the machine's certificate names it.
     pub name: String,

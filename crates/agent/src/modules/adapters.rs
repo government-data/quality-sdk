@@ -79,7 +79,10 @@ pub fn package_manifest(package: &Path, scratch: &Path) -> Result<Option<Manifes
         let path = scratch.join(crate::manifests::FILE);
         match std::fs::read_to_string(&path) {
             Ok(text) => Manifest::parse(&text)
-                .map(Some)
+                .map(|m| {
+                    crate::manifests::warn_unknown(&path, &m);
+                    Some(m)
+                })
                 .map_err(|e| format!("{}: {e}", path.display())),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(e) => Err(format!("{}: {e}", path.display())),

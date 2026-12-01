@@ -38,7 +38,6 @@ pub const SECRET_BYTES: u32 = 32;
 
 /// The files the module asks the agent to generate, and their owner.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Secrets {
     /// The owner of every secret file of the module.
     #[serde(default)]
@@ -49,7 +48,6 @@ pub struct Secrets {
 
 /// A file the agent makes once and keeps: random bytes or a private key.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct GeneratedSecret {
     pub name: String,
     /// What the file holds (decision 0012 step 2); left out, `random`.

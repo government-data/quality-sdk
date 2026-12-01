@@ -37,7 +37,7 @@ fn a_removal_path_has_the_rules_of_a_drain_path() {
             other => panic!("{path}: expected Invalid, got {other:?}"),
         }
     }
-    for text in ["removal: { path: /r, port: 1 }\n", "removal: /r\n"] {
-        assert!(Manifest::parse(&manifest(text)).is_err(), "{text}");
-    }
+    let m = Manifest::parse(&manifest("removal: { path: /r, port: 1 }\n")).unwrap();
+    assert_eq!(m.unknown_keys, ["removal.port"]);
+    assert!(Manifest::parse(&manifest("removal: /r\n")).is_err());
 }

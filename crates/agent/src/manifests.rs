@@ -32,6 +32,7 @@ pub fn read(install: &Path, module: &str) -> Result<Option<Manifest>, String> {
         return Err(format!("{} is over {MAX_BYTES} bytes", path.display()));
     }
     let manifest = Manifest::parse(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+    warn_unknown(&path, &manifest);
     if manifest.name != module {
         return Err(format!(
             "{} names the module {:?}, not {module:?}",
@@ -40,6 +41,24 @@ pub fn read(install: &Path, module: &str) -> Result<Option<Manifest>, String> {
         ));
     }
     Ok(Some(manifest))
+}
+
+/// Logs the keys of `manifest`, read from `path`, that this agent does
+/// not know and ignored: a manifest written for a newer agent.
+pub fn warn_unknown(path: &Path, manifest: &Manifest) {
+    if let Some(text) = unknown_keys(manifest) {
+        tracing::warn!("{}: {text}", path.display());
+    }
+}
+
+/// The warning for `manifest`'s unknown keys; `None` without any.
+fn unknown_keys(manifest: &Manifest) -> Option<String> {
+    (!manifest.unknown_keys.is_empty()).then(|| {
+        format!(
+            "keys this agent does not know, ignored: {}",
+            manifest.unknown_keys.join(", ")
+        )
+    })
 }
 
 #[cfg(test)]
@@ -53,11 +72,18 @@ mod tests {
         std::fs::create_dir_all(&current).unwrap();
         assert_eq!(read(&r, "docs").unwrap(), None);
         std::fs::write(current.join(FILE), "name: docs\nversion: 1.0.0\n").unwrap();
-        assert_eq!(read(&r, "docs").unwrap().unwrap().name, "docs");
+        let plain = read(&r, "docs").unwrap().unwrap();
+        assert_eq!((plain.name.as_str(), unknown_keys(&plain)), ("docs", None));
         std::fs::write(current.join(FILE), "name: other\nversion: 1.0.0\n").unwrap();
         assert!(read(&r, "docs").unwrap_err().contains("not \"docs\""));
         std::fs::write(current.join(FILE), "name: docs\n").unwrap();
         assert!(read(&r, "docs").unwrap_err().contains("malformed"));
+        std::fs::write(current.join(FILE), "name: docs\nversion: 1.0.0\nlater: 1\n").unwrap();
+        let newer = read(&r, "docs").unwrap().unwrap();
+        assert_eq!(
+            unknown_keys(&newer).unwrap(),
+            "keys this agent does not know, ignored: later"
+        );
         std::fs::remove_dir_all(r).unwrap();
     }
 }

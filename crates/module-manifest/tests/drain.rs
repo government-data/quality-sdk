@@ -43,11 +43,9 @@ fn a_drain_path_must_be_absolute_and_carry_no_query() {
 
 #[test]
 fn drain_takes_a_path_only() {
-    for text in [
-        "drain: { path: /d, port: 8080 }\n",
-        "drain: { service: api }\n",
-        "drain: /internal/drain\n",
-    ] {
+    let m = Manifest::parse(&manifest("drain: { path: /d, port: 8080 }\n")).unwrap();
+    assert_eq!(m.unknown_keys, ["drain.port"]);
+    for text in ["drain: { service: api }\n", "drain: /internal/drain\n"] {
         assert!(
             matches!(
                 Manifest::parse(&manifest(text)),
