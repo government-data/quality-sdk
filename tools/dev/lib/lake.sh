@@ -13,10 +13,6 @@
 # volume asked is dumped (tar) under $DEV/lake-dumps, read back, and
 # reported with its size and SHA-256.
 #
-# The join needs a person's session: an invented administrator made by
-# `server bootstrap-admin`, used for the token and the approval, then
-# deleted, so the installation has no administrator and the person makes
-# the first one with `server admin-access` (decision 0086).
 
 LAKE=qd-dev-lake
 LAKEP=qd-dev-lake
@@ -24,30 +20,11 @@ LAKE_FWD=qd-dev-lake-dns
 
 lake_compose() { docker compose --project-name "$LAKEP" --project-directory "$DEV/lake" --env-file "$DEV/lake/.env" "$@"; }
 
-lake_join() { # the machine joined and approved; its machine.pem in $DEV/lakem
-  local jar="$DEV/setup.jar" csrf token id
-  core_web /api/auth/login -o /dev/null -c "$jar" -H 'content-type: application/json' \
-    -d "{\"email\":\"$ADMIN_EMAIL\",\"password\":\"$ADMIN_PASSWORD\"}"
-  csrf="$(awk '$6 == "csrf" { print $7 }' "$jar")"
-  csrf="$(printf '%b' "${csrf//%/\\x}")"
-  admin() { core_web "$1" -b "$jar" -H "x-csrf-token: $csrf" -H 'content-type: application/json' "${@:2}"; }
-  token="$(admin /api/machines/join-tokens -d '{"role":"lake","pool":"default"}' | jq -r '.token // empty')"
-  [ -n "$token" ] || { echo "no lake join token"; return 1; }
+lake_join() { # the machine joined and approved (lib/node.sh), its copy in $DEV/lakem for uid 10001
+  machine_join "$LAKE" lake || return 1
   mkdir -p "$DEV/lakem"
-  openssl req -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -subj "/CN=$LAKE" \
-    -keyout "$DEV/lakem/machine.key" -out "$DEV/lakem/req.csr" 2>/dev/null
-  jq -n --arg t "$token" --arg n "$LAKE" --rawfile c "$DEV/lakem/req.csr" '{token: $t, name: $n, csr: $c}' |
-    core_web /api/install/join -H 'content-type: application/json' -d @- | jq -r .certificate >"$DEV/lakem/machine.crt"
-  id="$(admin /api/machines | jq -r --arg n "$LAKE" '.. | objects | select(.name? == $n) | .id' | head -1)"
-  admin "/api/machines/$id/approve" -X POST -o /dev/null
-  rm -f "$jar"
-  unset -f admin
-  [ "$(core_sql "select state from machines where name = '$LAKE'")" = approved ] ||
-    { echo "the lake machine is not approved"; return 1; }
-  cat "$DEV/lakem/machine.crt" "$DEV/lakem/machine.key" >"$DEV/lakem/machine.pem"
-  cp "$DEV/lakem/machine.pem" "$DEV/lakem.pem" && chmod 0600 "$DEV/lakem.pem"
-  cp "$DEV/traefik/machines-ca.crt" "$DEV/lakem/ca.crt"
-  rm -f "$DEV/lakem/req.csr" "$DEV/lakem/machine.key"
+  cp "$DEV/machines/$LAKE/machine.pem" "$DEV/machines/$LAKE/ca.crt" "$DEV/lakem/"
+  cp "$DEV/machines/$LAKE/machine.pem" "$DEV/lakem.pem"
   as_root "chown -R 10001:10001 '$DEV/lakem' && chmod 0500 '$DEV/lakem' && chmod 0400 '$DEV/lakem/machine.pem'"
 }
 

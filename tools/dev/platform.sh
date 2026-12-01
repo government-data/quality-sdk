@@ -5,7 +5,7 @@
 # module_offline and update_offline: the signed index replaced by local
 # packages and images). No AWS, no ECR, no account. See tools/dev/README.md.
 #
-#   tools/dev/platform.sh up [--with-trino] [--core-image REF | --core-checkout DIR]
+#   tools/dev/platform.sh up [--without-trino] [--core-image REF | --core-checkout DIR]
 #   tools/dev/platform.sh reload MODULE [--no-build]
 #   tools/dev/platform.sh status | logs MODULE|core|lake [ARGS] | web-dev on|off
 #   tools/dev/platform.sh down [--purge]
@@ -20,7 +20,8 @@ set -uo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 SDK="$(cd "$HERE/../.." && pwd)"
-SRC="${QD_DEV_SOURCES:-$(cd "$SDK/.." && pwd)}"
+# The checkouts: beside this repository's main checkout (also from a worktree).
+SRC="${QD_DEV_SOURCES:-$(cd "$(git -C "$SDK" rev-parse --path-format=absolute --git-common-dir)/../.." && pwd)}"
 DEV="${QD_DEV_HOME:-${XDG_STATE_HOME:-$HOME/.local/state}/qd-dev}"
 export QS_VERIFY_PORT="${QD_DEV_PORT:-443}" QS_VERIFY_INTERNAL_PORT="${QD_DEV_INTERNAL_PORT:-8444}"
 export QS_VERIFY_DOMAIN="${QD_DEV_DOMAIN:-localhost}" QS_VERIFY_INTERNAL_DOMAIN=qd-dev-master
@@ -34,6 +35,9 @@ WORK="$DEV"
 . "$HERE/lib/modules.sh"
 # shellcheck source=tools/dev/lib/lake.sh
 . "$HERE/lib/lake.sh"
+# shellcheck source=tools/dev/lib/node.sh
+. "$HERE/lib/node.sh"
+WORKER=qd-dev-trino-1
 R="$DEV/root"
 CORE="$R/opt/quality-data/quality-data"
 DBNET=qd-dev-db
@@ -140,7 +144,7 @@ core_images() { # [--core-image REF | --core-checkout DIR]: QD_API_IMAGE, CORE_W
 core_settings() {
   CORE_RESTART=unless-stopped CORE_PG_VOLUME=$PGVOL CORE_CERT_DAYS=825
   CORE_API_ARGS=(-e "LAKE_ADMIN_URL=https://admin.$LAKE:9000" -e "LAKE_ENDPOINT=https://$LAKE:9000"
-    -e LAKE_CLIENT_CERT_FILE=/run/qd-app/machine.pem -v "$DEV/app:/run/qd-app:ro")
+    -e LAKE_CLIENT_CERT_FILE=/run/qd-app/machine.pem -e LAKE_CA_FILE=/run/qd-app/ca.crt -v "$DEV/app:/run/qd-app:ro")
   CORE_ENTRYPOINTS="  lakegate: { address: \":9446\", forwardedHeaders: { insecure: true } }"
   CORE_TRAEFIK_ARGS=(--add-host host.docker.internal:host-gateway)
   CORE_EDGE_ALIASES=("$INTERNAL_DOMAIN")
@@ -165,7 +169,71 @@ tcp:
       service: qd-dev-internal
   services:
     qd-dev-internal: { loadBalancer: { servers: [{ address: "127.0.0.1:$IPORT" }] } }
+# orchestrator reads the caller's subject in X-Forwarded-Tls-Client-Cert-Info;
+# the agent's internal router passes only the PEM (X-Forwarded-Tls-Client-Cert),
+# so the core's drain is refused 401. Until one of them changes, this router
+# (above the agent's) passes both, so an update's drain is answered.
+http:
+  routers:
+    qd-dev-orchestrator-internal:
+      rule: "Host(\`$INTERNAL_DOMAIN\`) && PathPrefix(\`/modules/orchestrator/\`)"
+      priority: 1000
+      entryPoints: [internal]
+      tls: { options: machines }
+      service: module-orchestrator@file
+      middlewares: [module-orchestrator-internal-strip@file, qd-dev-cert-info]
+  middlewares:
+    qd-dev-cert-info:
+      passTLSClientCert:
+        pem: true
+        info: { serialNumber: true, subject: { organization: true, organizationalUnit: true, commonName: true } }
 EOF
+}
+
+# The web's certificate signed by the installation's CA (core_up's is
+# self-signed): the modules trust the CA, so they accept the issuer's
+# certificate, and a browser trusts one file, traefik/machines-ca.crt.
+web_cert() {
+  local t="$DEV/traefik"
+  as_root "cat '$DEV/ca/ca.key'" >"$t/ca.key" && chmod 0600 "$t/ca.key"
+  openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj "/CN=$DOMAIN" \
+    -keyout "$t/web.key" -out "$t/web.csr" 2>/dev/null
+  printf 'subjectAltName=DNS:%s,DNS:*.%s\nextendedKeyUsage=serverAuth\n' "$DOMAIN" "$DOMAIN" >"$t/web.ext"
+  openssl x509 -req -in "$t/web.csr" -CA "$t/machines-ca.crt" -CAkey "$t/ca.key" -CAcreateserial \
+    -days 825 -extfile "$t/web.ext" -out "$t/web.crt" 2>/dev/null
+  rm -f "$t/ca.key" "$t/web.csr" "$t/web.ext"
+  chmod 0644 "$t/web.crt" "$t/web.key"
+  touch "$CORE/internal/core.yml" # Traefik reads the files again
+}
+
+# --- the web's name inside the modules ------------------------------------------
+# With the domain `localhost` (the default), the OIDC issuer is
+# https://localhost: inside a container that is the container itself. Each
+# module container on qd-dev-edge gets a forwarder in its own network
+# namespace, 127.0.0.1:443 to the core's Traefik (TLS passed through), so
+# the module reaches the issuer as a browser does. Not where a service
+# listens on 443 itself (Trino), nor on the host's network (Alloy: the
+# host's 127.0.0.1:443 is the core's Traefik already). Made again after
+# anything recreates or restarts a module's containers.
+loopbacks() {
+  [ "$DOMAIN" = localhost ] || return 0
+  mkdir -p "$DEV/loop" && chmod 0755 "$DEV/loop"
+  cat >"$DEV/loop/loop.yml" <<EOF
+tcp:
+  routers: { web: { entryPoints: [loop], rule: "HostSNI(\`*\`)", service: web, tls: { passthrough: true } } }
+  services: { web: { loadBalancer: { servers: [{ address: "$CN-traefik:$PORT" }] } } }
+EOF
+  chmod 0644 "$DEV/loop/loop.yml"
+  docker ps -aq --filter name=^qd-dev-loop- | xargs -r docker rm -f >/dev/null 2>&1
+  local c m
+  for m in $(installed_modules); do
+    for c in $(docker ps --filter "label=com.docker.compose.project=$m" --filter network="$EDGE" --format '{{.Names}}'); do
+      case "$c" in engine-trino-coordinator-*) continue ;; esac
+      docker run -d --name "qd-dev-loop-$c" --network "container:$c" -v "$DEV/loop:/etc/loop:ro" "$PIN_TRAEFIK" \
+        --entrypoints.loop.address=127.0.0.1:"$PORT" --providers.file.directory=/etc/loop >/dev/null ||
+        say "no forwarder for $c"
+    done
+  done
 }
 
 # --- up -------------------------------------------------------------------------
@@ -173,8 +241,11 @@ module_env() { # MODULE: what a development machine adds to its .env before the 
   local d="$R/opt/quality-data/$1"
   mkdir -p "$d"
   case "$1" in
-    bi-superset) printf 'QD_DB_SSLMODE=disable\nQD_WEB_CA_FILE=%s\n' "$DEV/traefik/web.crt" >>"$d/.env" ;;
+    bi-superset) printf 'QD_DB_SSLMODE=disable\nQD_WEB_CA_FILE=%s\n' "$DEV/traefik/machines-ca.crt" >>"$d/.env" ;;
     orchestrator) printf 'QD_DB_SSLMODE=disable\nQD_METRICS_VOLUME=%s\n' "$METRICS" >>"$d/.env" ;;
+    # The smallest tier: Trino's heap at most 6 GB (the module exposes no
+    # smaller knob in its compose; what it takes idle is measured in README).
+    engine-trino) printf 'TRINO_TIER=xs\n' >>"$d/.env" ;;
   esac
 }
 
@@ -184,11 +255,13 @@ add_module() { # MODULE
   mapfile -t imgs <"$DEV/images/$m"
   module_env "$m"
   say "adding $m"
-  if [ "$m" = observability ]; then # its network gets the lake's name (LAKE_FWD) once made
+  if [ "$m" = observability ] || [ "$m" = engine-trino ]; then # its networks get the lake's name (LAKE_FWD)
     agent add "$m" "$pkg" "${imgs[@]}" &
-    local pid=$!
-    for _ in $(seq 900); do
-      docker network inspect "${m}_$m" >/dev/null 2>&1 && { docker network connect --alias "$LAKE" "${m}_$m" "$LAKE_FWD"; break; }
+    local pid=$! net
+    for _ in $(seq 1500); do
+      for net in $(docker network ls -q --filter "label=com.docker.compose.project=$m"); do
+        docker network connect --alias "$LAKE" "$net" "$LAKE_FWD" >/dev/null 2>&1
+      done
       kill -0 "$pid" 2>/dev/null || break
       sleep 0.2
     done
@@ -233,9 +306,19 @@ EOF
   docker volume create "$METRICS" >/dev/null
   say "joining the lake machine"
   lake_join || die "the lake machine did not join"
+  if [ "$WITH_TRINO" = 1 ]; then machine_join "$WORKER" trino-worker || die "the Trino worker did not join"; fi
   core_sql "delete from admin_users where email = '$ADMIN_EMAIL'" >/dev/null # the person makes the first administrator
   lake_up "$DEV/packages/lake-rustfs" "$DEV/images/lake-rustfs" || die "the lake machine's role did not start"
-  for m in $(modules_of "$WITH_TRINO"); do add_module "$m" || die "stopped at $m (the rest is up: status, logs $m)"; done
+  web_cert
+  for m in $(modules_of "$WITH_TRINO"); do
+    add_module "$m" || die "stopped at $m (the rest is up: status, logs $m)"
+    if [ "$m" = query-trino ]; then
+      say "placing query-trino's trino-worker role on $WORKER"
+      ATTACH_TO=engine-trino_engine NODE_ENV=TRINO_TIER=xs node_place "$WORKER" query-trino ||
+        die "the Trino worker did not start (logs: $DEV/logs/node-$WORKER)"
+    fi
+    loopbacks # before the next module, which may need this one's sign-in
+  done
 }
 
 start_all() { # a platform made before: start what down stopped
@@ -251,13 +334,15 @@ start_all() { # a platform made before: start what down stopped
   docker start "$LAKE_FWD" >/dev/null
   local m
   for m in $(installed_modules); do docker compose -p "$m" start >/dev/null 2>&1 || say "$m did not start: logs $m"; done
+  docker compose -p "qd-dev-$WORKER" start >/dev/null 2>&1
+  loopbacks
 }
 
 cmd_up() {
-  WITH_TRINO=0 CORE_IMAGE="" CORE_CHECKOUT=""
+  WITH_TRINO=1 CORE_IMAGE="" CORE_CHECKOUT=""
   while [ $# -gt 0 ]; do
     case "$1" in
-      --with-trino) WITH_TRINO=1 ;;
+      --without-trino) WITH_TRINO=0 ;;
       --core-image) CORE_IMAGE="${2:?}"; shift ;;
       --core-checkout) CORE_CHECKOUT="$(cd "${2:?}" && pwd)"; shift ;;
       *) die "up: unknown option $1" ;;
@@ -268,10 +353,10 @@ cmd_up() {
   wait_alone
   if [ -f "$STATE" ] && docker container inspect "$CN-api" >/dev/null 2>&1; then
     say "starting the platform made before (down --purge to make it again)"
-    check_memory "${QD_DEV_MIN_FREE_MB:-$([ "$(sed -n 's/^WITH_TRINO=//p' "$STATE")" = 1 ] && echo 7000 || echo 3500)}"
+    check_memory "${QD_DEV_MIN_FREE_MB:-$([ "$(sed -n 's/^WITH_TRINO=//p' "$STATE")" = 1 ] && echo 7000 || echo 2500)}"
     start_all
   else
-    check_memory "${QD_DEV_MIN_FREE_MB:-$([ "$WITH_TRINO" = 1 ] && echo 7000 || echo 3500)}"
+    check_memory "${QD_DEV_MIN_FREE_MB:-$([ "$WITH_TRINO" = 1 ] && echo 7000 || echo 2500)}"
     check_ports "${WEB_PORTS[@]}" "$IPORT" "$LAKE_PORT"
     fresh_up
   fi
@@ -282,7 +367,7 @@ summary() {
   local url="https://$DOMAIN"
   [ "$PORT" = 443 ] || url="$url:$PORT"
   say ""
-  say "The platform is up: $url  (self-signed certificate: $DEV/traefik/web.crt)"
+  say "The platform is up: $url  (certificate of the installation's CA: trust $DEV/traefik/machines-ca.crt)"
   say "The first administrator: run this yourself, it prints a one-time link (nothing here keeps it):"
   say "  docker exec $CN-api /usr/local/bin/server admin-access --email you@example.com"
   say "Then: tools/dev/platform.sh status | reload MODULE | logs MODULE | down"
@@ -313,6 +398,7 @@ cmd_reload() {
     cp -r "$DEV/packages/lake-rustfs"/. "$DEV/lake/" && lake_compose up --detach --wait >>"$DEV/logs/lake-up" 2>&1
     lake_fwd
   fi
+  loopbacks
   say "$m reloaded in $((SECONDS - start)) s: $(tail -1 "$DEV/logs/agent")"
 }
 
@@ -379,16 +465,20 @@ cmd_down() {
   if [ "${1:-}" != --purge ]; then
     for m in $mods; do docker compose -p "$m" stop >/dev/null 2>&1; done
     lake_compose stop >/dev/null 2>&1
+    docker ps -aq --filter name=^qd-dev-loop- | xargs -r docker rm -f >/dev/null 2>&1
+    docker compose -p "qd-dev-$WORKER" stop >/dev/null 2>&1
     docker stop "$LAKE_FWD" "$CN-traefik" "$CN-web" "$CN-api" "$CN-postgres" >/dev/null 2>&1
     say "stopped; volumes and state kept in $DEV (up starts it again, down --purge removes it)"
     return
   fi
+  docker ps -aq --filter name=^qd-dev-loop- | xargs -r docker rm -f >/dev/null 2>&1
   docker rm -f -v "$LAKE_FWD" >/dev/null 2>&1
-  for m in $mods $(modules_of 1) qd-dev-sql "$LAKEP"; do remove_project "$m"; done
+  for m in $mods $(modules_of 1) qd-dev-sql "$LAKEP" "qd-dev-$WORKER"; do remove_project "$m"; done
   [ -f "$CORE/current/compose.yml" ] && core_down
   docker rm -f -v "$CN-postgres" "$CN-api" "$CN-web" "$CN-traefik" >/dev/null 2>&1
   docker network rm "$DBNET" "$EDGE" "$CN-net" >/dev/null 2>&1
-  docker volume ls -q | grep -E '^qd-dev-' |
+  # The build caches (qd-dev-cargo, qd-dev-target-*) stay: docker volume rm them to free the disk.
+  docker volume ls -q | grep -E '^qd-dev-' | grep -v -E '^qd-dev-(cargo|target-)' |
     xargs -r docker volume rm >/dev/null 2>&1
   docker images --format '{{.Repository}}:{{.Tag}}' | grep '^qd-dev/' | xargs -r docker rmi >/dev/null 2>&1
   [ -d "$DEV" ] && sudo -n rm -rf -- "${DEV:?}"
