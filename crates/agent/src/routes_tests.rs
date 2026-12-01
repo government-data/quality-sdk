@@ -174,11 +174,25 @@ fn a_module_the_core_calls_gets_a_router_on_the_internal_entry_point() {
         "      middlewares: [module-orchestrator-internal-strip, module-orchestrator-internal-certificate]",
         "        prefixes: [\"/modules/orchestrator\"]",
         "        pem: true",
+        "        info:",
+        "          serialNumber: true",
+        "            organization: true",
+        "            organizationalUnit: true",
+        "            commonName: true",
     ] {
         assert!(text.lines().any(|l| l == line), "{line}\n---\n{text}");
     }
     assert!(
         text.contains("  middlewares:\n    module-orchestrator-internal-strip:\n"),
+        "{text}"
+    );
+    // The subject and serial in X-Forwarded-Tls-Client-Cert-Info, under the
+    // certificate middleware, as a module reads the caller.
+    assert!(
+        text.contains(
+            "    module-orchestrator-internal-certificate:\n      passTLSClientCert:\n        \
+             pem: true\n        info:\n          serialNumber: true\n          subject:\n"
+        ),
         "{text}"
     );
     for rest in [

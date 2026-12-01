@@ -17,9 +17,11 @@
 //! capability, also gets a router on the `internal` entry point (ruling
 //! 95): `Host(<INTERNAL_DOMAIN>) && PathPrefix(/modules/<module>/)`, with
 //! the core's `machines` TLS options (a client certificate of the CA
-//! required), the prefix stripped and the verified certificate passed in
-//! `X-Forwarded-Tls-Client-Cert` (`passTLSClientCert`), to the same
-//! service as its route.
+//! required), the prefix stripped and the verified certificate passed
+//! (`passTLSClientCert`) both as the PEM, in `X-Forwarded-Tls-Client-Cert`,
+//! and as its subject (O, OU, CN) and serial number, in
+//! `X-Forwarded-Tls-Client-Cert-Info`, to the same service as its route.
+//! A module reads either; Traefik replaces both headers a client sends.
 
 use std::path::Path;
 
@@ -102,6 +104,12 @@ fn internal_parts(module: &str, name: &str, internal: &str) -> (String, String) 
     {name}-internal-certificate:
       passTLSClientCert:
         pem: true
+        info:
+          serialNumber: true
+          subject:
+            organization: true
+            organizationalUnit: true
+            commonName: true
 "#
     );
     (router, middlewares)
