@@ -115,6 +115,9 @@ impl AgentHost {
                 if let Some(manifest) = manifest {
                     told.roles = compose.roles(name, &manifest);
                     told.events = compose.events(name, &manifest);
+                    if let Some(menu) = told.menu.as_mut() {
+                        menu.icon = compose.menu_icon(name, &manifest);
+                    }
                     manifests.push(manifest);
                 }
                 Ok(told)

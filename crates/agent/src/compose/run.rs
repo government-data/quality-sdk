@@ -101,6 +101,11 @@ impl crate::host::Compose for DockerCompose {
         crate::module_events::derive(module, manifest, &package)
     }
 
+    fn menu_icon(&self, module: &str, manifest: &Manifest) -> Option<String> {
+        let package = crate::role_files::Dir(self.install.join(module).join("current"));
+        crate::menu_icon::read(module, manifest, &package)
+    }
+
     /// Every module's health: its containers' Compose healthchecks, the
     /// floor, then what its manifest's `health` adds.
     fn modules_healthy(&self) -> Result<(), String> {
