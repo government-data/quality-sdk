@@ -21,6 +21,10 @@ fn lake() -> Manifest {
     Manifest::parse(&format!("name: lake-rustfs\nversion: 0.6.0\n{LAKE}")).unwrap()
 }
 
+fn site() -> Result<Site, String> {
+    Site::parse("APP_DOMAIN=qd.example.test\nQD_TLS_MODE=file\n")
+}
+
 fn gates(name: &str, address: &str) -> Gates {
     let mut g = Gates::default();
     let gate = Gate {
@@ -38,11 +42,13 @@ fn a_gate_route_reaches_the_machine_by_address_and_verifies_its_name() {
         "lake-rustfs",
         m.route.as_ref().unwrap(),
         &gates("lake-1", "10.0.1.11").roles["lake"],
+        &site().unwrap(),
     )
     .unwrap();
     for line in [
         "    module-lake-rustfs:",
-        "      rule: \"Host(`{{ $domain }}`) && (Path(`/rustfs`) || PathPrefix(`/rustfs/`))\"",
+        "      rule: \"Host(`qd.example.test`) && (Path(`/rustfs`) || PathPrefix(`/rustfs/`))\"",
+        "        certResolver: \"\"",
         "      middlewares: [module-chain@file]",
         "        serversTransport: module-lake-rustfs-gate",
         "          - url: \"https://10.0.1.11:443\"",
@@ -55,10 +61,12 @@ fn a_gate_route_reaches_the_machine_by_address_and_verifies_its_name() {
         assert!(text.lines().any(|l| l == line), "{line}\n---\n{text}");
     }
     assert!(!text.contains("internal"), "no internal router: {text}");
+    assert!(!text.contains("{{"), "no value left to Traefik: {text}");
     let v6 = render(
         "lake-rustfs",
         m.route.as_ref().unwrap(),
         &gates("lake-1", "fd00::b").roles["lake"],
+        &site().unwrap(),
     )
     .unwrap();
     assert!(v6.contains("https://[fd00::b]:443"), "{v6}");
@@ -76,7 +84,7 @@ fn a_name_or_address_that_cannot_be_written_gives_no_route() {
     ] {
         let g = gates(name, address);
         assert_eq!(
-            render("lake-rustfs", route, &g.roles["lake"]),
+            render("lake-rustfs", route, &g.roles["lake"], &site().unwrap()),
             None,
             "{name} {address}"
         );
@@ -101,14 +109,14 @@ fn sync_writes_the_route_once_the_core_names_a_machine_and_removes_it_after() {
         asked.set(asked.get() + 1);
         Ok(Gates::default())
     };
-    assert!(sync(&dir, &installed, &none).is_empty());
+    assert!(sync(&dir, &installed, &none, &site()).is_empty());
     assert_eq!(asked.get(), 1, "only the module via the gate is asked for");
     assert!(!dir.join("module-lake-rustfs.yml").exists());
     let one = |m: &str| -> Result<Gates, String> {
         assert_eq!(m, "lake-rustfs");
         Ok(gates("lake-1", "10.0.1.11"))
     };
-    assert!(sync(&dir, &installed, &one).is_empty());
+    assert!(sync(&dir, &installed, &one, &site()).is_empty());
     let text = std::fs::read_to_string(dir.join("module-lake-rustfs.yml")).unwrap();
     assert!(text.contains("https://10.0.1.11:443"));
     assert!(
@@ -117,7 +125,7 @@ fn sync_writes_the_route_once_the_core_names_a_machine_and_removes_it_after() {
     );
     // The core does not answer: the route stays as it was.
     let down = |_: &str| -> Result<Gates, String> { Err("quality-data does not answer".into()) };
-    let failed = sync(&dir, &installed, &down);
+    let failed = sync(&dir, &installed, &down, &site());
     assert_eq!(
         failed,
         [(
@@ -127,7 +135,7 @@ fn sync_writes_the_route_once_the_core_names_a_machine_and_removes_it_after() {
     );
     assert!(dir.join("module-lake-rustfs.yml").exists());
     // The machine retired: the core names none, the route goes.
-    assert!(sync(&dir, &installed, &none).is_empty());
+    assert!(sync(&dir, &installed, &none, &site()).is_empty());
     assert!(!dir.join("module-lake-rustfs.yml").exists());
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -136,7 +144,7 @@ fn sync_writes_the_route_once_the_core_names_a_machine_and_removes_it_after() {
 fn routes_sync_keeps_a_gate_route_s_file() {
     let dir = root("keep");
     std::fs::write(dir.join("module-lake-rustfs.yml"), "gate's").unwrap();
-    crate::routes::sync(&dir, &[("lake-rustfs".to_string(), Some(lake()))]).unwrap();
+    crate::routes::sync(&dir, &[("lake-rustfs".to_string(), Some(lake()))], &site()).unwrap();
     assert_eq!(
         std::fs::read_to_string(dir.join("module-lake-rustfs.yml")).unwrap(),
         "gate's"

@@ -64,7 +64,7 @@ impl DockerCompose {
     /// others' removed ([`crate::routes::sync`]).
     pub fn sync_routes(&self) -> Result<(), String> {
         let installed = self.installed_manifests()?;
-        crate::routes::sync(&self.routes, &installed)
+        crate::routes::sync(&self.routes, &installed, &self.site())
     }
 
     /// The installed modules and their manifests, in their order.
@@ -91,6 +91,12 @@ impl DockerCompose {
         let any = installed
             .iter()
             .any(|(_, m)| m.as_ref().is_some_and(crate::gate_routes::via_gate));
-        Ok(any.then(|| crate::gate_routes::sync(&self.routes, &installed, gates)))
+        Ok(any.then(|| crate::gate_routes::sync(&self.routes, &installed, gates, &self.site())))
+    }
+
+    /// The installation's names for the route files, from the core's
+    /// `.env` ([`crate::route_site`]).
+    fn site(&self) -> Result<crate::route_site::Site, String> {
+        crate::route_site::Site::read(&self.install.join("quality-data/.env"))
     }
 }

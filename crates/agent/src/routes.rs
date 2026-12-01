@@ -9,9 +9,9 @@
 //!
 //! The router names two middlewares of the core's package:
 //! `module-chain@file` always, then `module-forward-auth@file` for
-//! `auth: forward`. The host and the certificate resolver come from
-//! Traefik's environment (`APP_DOMAIN`, `QD_TLS_MODE`), as the core's own
-//! `apps.yml`.
+//! `auth: forward`. The host, the machines' name and the certificate
+//! resolver are written in as they are, from the core's `.env`
+//! ([`crate::route_site`]): no `{{ env }}` of Traefik's environment.
 //!
 //! A module that declares a drain or a removal check, or provides a
 //! capability, also gets a router on the `internal` entry point (ruling
@@ -25,6 +25,8 @@ use std::path::Path;
 
 use module_manifest::{Auth, InternalHost, Manifest, Route};
 
+use crate::route_site::Site;
+
 /// A module's route file's name.
 pub fn file_name(module: &str) -> String {
     format!("module-{module}.yml")
@@ -36,9 +38,15 @@ pub fn called_inside(m: &Manifest) -> bool {
     m.drain.is_some() || m.removal.is_some() || !m.provides.capabilities.is_empty()
 }
 
-/// The route file of `module` serving `route`, with its internal router
-/// when `inside`.
-pub fn render(module: &str, route: &Route, auth: Option<Auth>, inside: bool) -> String {
+/// The route file of `module` serving `route` on `site`, with its internal
+/// router when `inside`.
+pub fn render(
+    module: &str,
+    route: &Route,
+    auth: Option<Auth>,
+    inside: bool,
+    site: &Site,
+) -> String {
     let name = format!("module-{module}");
     let path = &route.path;
     let middlewares = match auth {
@@ -47,22 +55,21 @@ pub fn render(module: &str, route: &Route, auth: Option<Auth>, inside: bool) -> 
     };
     let server = format!("http://{module}-{}:{}", route.service, route.port);
     let (internal_router, internal_middlewares) = if inside {
-        internal_parts(module, &name)
+        internal_parts(module, &name, &site.internal)
     } else {
         (String::new(), String::new())
     };
+    let (domain, resolver) = (&site.domain, site.resolver);
     format!(
         r#"# Written by quality-data-agent from the module {module:?}'s manifest
 # (module.yaml); rewritten after every start, removed with the module.
-{{{{ $domain := env "APP_DOMAIN" | default "localhost" }}}}
-{{{{ $resolver := "letsencrypt" }}}}{{{{ if eq (env "QD_TLS_MODE") "file" }}}}{{{{ $resolver = "" }}}}{{{{ end }}}}
 http:
   routers:
     {name}:
-      rule: "Host(`{{{{ $domain }}}}`) && (Path(`{path}`) || PathPrefix(`{path}/`))"
+      rule: "Host(`{domain}`) && (Path(`{path}`) || PathPrefix(`{path}/`))"
       entryPoints: [websecure]
       tls:
-        certResolver: "{{{{ $resolver }}}}"
+        certResolver: "{resolver}"
       priority: 50
       service: {name}
       middlewares: {middlewares}
@@ -76,10 +83,10 @@ http:
 }
 
 /// The internal router and its middlewares (ruling 95).
-fn internal_parts(module: &str, name: &str) -> (String, String) {
+fn internal_parts(module: &str, name: &str, internal: &str) -> (String, String) {
     let router = format!(
         r#"    {name}-internal:
-      rule: "Host(`{{{{ env "INTERNAL_DOMAIN" | default "internal.localhost" }}}}`) && PathPrefix(`/modules/{module}/`)"
+      rule: "Host(`{internal}`) && PathPrefix(`/modules/{module}/`)"
       entryPoints: [internal]
       tls:
         options: machines
@@ -103,7 +110,7 @@ fn internal_parts(module: &str, name: &str) -> (String, String) {
 /// The TCP routers of a module's `internal_hosts` (decision 0019 point 6):
 /// `HostSNI(<prefix>.<INTERNAL_DOMAIN>)` on `websecure`, passed through
 /// as TLS to `<service>:<port>`, which terminates it; empty without hosts.
-pub fn tcp_part(module: &str, hosts: &[InternalHost]) -> String {
+pub fn tcp_part(module: &str, hosts: &[InternalHost], site: &Site) -> String {
     if hosts.is_empty() {
         return String::new();
     }
@@ -113,13 +120,14 @@ pub fn tcp_part(module: &str, hosts: &[InternalHost]) -> String {
         let name = format!("module-{module}-{}", h.prefix);
         routers.push_str(&format!(
             r#"    {name}:
-      rule: "HostSNI(`{prefix}.{{{{ env "INTERNAL_DOMAIN" | default "internal.localhost" }}}}`)"
+      rule: "HostSNI(`{prefix}.{internal}`)"
       entryPoints: [websecure]
       tls:
         passthrough: true
       service: {name}
 "#,
-            prefix = h.prefix
+            prefix = h.prefix,
+            internal = site.internal
         ));
         services.push_str(&format!(
             r#"    {name}:
@@ -135,24 +143,30 @@ pub fn tcp_part(module: &str, hosts: &[InternalHost]) -> String {
 }
 
 /// The file of a module with internal hosts and no route.
-fn tcp_only(module: &str, hosts: &[InternalHost]) -> String {
+fn tcp_only(module: &str, hosts: &[InternalHost], site: &Site) -> String {
     format!(
         "# Written by quality-data-agent from the module {module:?}'s manifest\n\
          # (module.yaml); rewritten after every start, removed with the module.\n{}",
-        tcp_part(module, hosts)
+        tcp_part(module, hosts, site)
     )
 }
 
 /// Write the route of every module of `installed` whose manifest has one
-/// into `dir`, and remove every other module's route file there. A route
+/// into `dir`, on `site` (its error returned only when a file is to be
+/// written), and remove every other module's route file there. A route
 /// `via: gate` is [`crate::gate_routes`]'s: its file is kept as it is.
-pub fn sync(dir: &Path, installed: &[(String, Option<Manifest>)]) -> Result<(), String> {
+pub fn sync(
+    dir: &Path,
+    installed: &[(String, Option<Manifest>)],
+    site: &Result<Site, String>,
+) -> Result<(), String> {
+    let site = || site.as_ref().map_err(Clone::clone);
     let mut keep = Vec::new();
     for (module, manifest) in installed {
         let Some(m) = manifest else { continue };
         let Some(route) = &m.route else {
             if !m.internal_hosts.is_empty() {
-                write(dir, module, &tcp_only(module, &m.internal_hosts))?;
+                write(dir, module, &tcp_only(module, &m.internal_hosts, site()?))?;
                 keep.push(file_name(module));
             }
             continue;
@@ -161,8 +175,13 @@ pub fn sync(dir: &Path, installed: &[(String, Option<Manifest>)]) -> Result<(), 
             keep.push(file_name(module));
             continue;
         }
-        let text = render(module, route, m.auth, called_inside(m));
-        write(dir, module, &(text + &tcp_part(module, &m.internal_hosts)))?;
+        let site = site()?;
+        let text = render(module, route, m.auth, called_inside(m), site);
+        write(
+            dir,
+            module,
+            &(text + &tcp_part(module, &m.internal_hosts, site)),
+        )?;
         keep.push(file_name(module));
     }
     let entries = match std::fs::read_dir(dir) {

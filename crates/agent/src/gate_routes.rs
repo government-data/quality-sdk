@@ -16,6 +16,8 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use module_manifest::{gate_role, Manifest, Route};
+
+use crate::route_site::Site;
 use serde::Deserialize;
 
 /// A role's machine, as the core names it.
@@ -37,9 +39,9 @@ pub fn via_gate(m: &Manifest) -> bool {
     m.route.as_ref().is_some_and(Route::via_gate)
 }
 
-/// The route file of `module` serving `route` through `gate`; `None` when
-/// the machine's name or address cannot be written into it.
-pub fn render(module: &str, route: &Route, gate: &Gate) -> Option<String> {
+/// The route file of `module` serving `route` on `site` through `gate`;
+/// `None` when the machine's name or address cannot be written into it.
+pub fn render(module: &str, route: &Route, gate: &Gate, site: &Site) -> Option<String> {
     let name_ok = !gate.name.is_empty()
         && gate
             .name
@@ -57,19 +59,18 @@ pub fn render(module: &str, route: &Route, gate: &Gate) -> Option<String> {
     let path = &route.path;
     let (server_name, port) = (&gate.name, route.port);
     let dir = "/etc/traefik/dynamic";
+    let (domain, resolver) = (&site.domain, site.resolver);
     Some(format!(
         r#"# Written by quality-data-agent from the module {module:?}'s manifest
 # (module.yaml, its route via the gate of its role's machine {server_name});
 # rewritten before each round, removed with the module or the machine.
-{{{{ $domain := env "APP_DOMAIN" | default "localhost" }}}}
-{{{{ $resolver := "letsencrypt" }}}}{{{{ if eq (env "QD_TLS_MODE") "file" }}}}{{{{ $resolver = "" }}}}{{{{ end }}}}
 http:
   routers:
     {name}:
-      rule: "Host(`{{{{ $domain }}}}`) && (Path(`{path}`) || PathPrefix(`{path}/`))"
+      rule: "Host(`{domain}`) && (Path(`{path}`) || PathPrefix(`{path}/`))"
       entryPoints: [websecure]
       tls:
-        certResolver: "{{{{ $resolver }}}}"
+        certResolver: "{resolver}"
       priority: 50
       service: {name}
       middlewares: [module-chain@file]
@@ -92,7 +93,7 @@ http:
 }
 
 /// Write the route of every module of `installed` whose route is `via:
-/// gate` into `dir`, from `gates` (the core's answer for a module); a
+/// gate` into `dir`, on `site`, from `gates` (the core's answer for a module); a
 /// module whose role has no machine, or whose answer did not come, loses
 /// its file only when the core answered. Each module's error is returned
 /// with its name; the others go on.
@@ -100,6 +101,7 @@ pub fn sync(
     dir: &Path,
     installed: &[(String, Option<Manifest>)],
     gates: &dyn Fn(&str) -> Result<Gates, String>,
+    site: &Result<Site, String>,
 ) -> Vec<(String, String)> {
     let mut failed = Vec::new();
     for (module, manifest) in installed {
@@ -112,7 +114,8 @@ pub fn sync(
                 .ok_or_else(|| "no role runs the route's service".to_string())?;
             match answer.roles.get(&role.name) {
                 Some(gate) => {
-                    let text = render(module, route, gate).ok_or_else(|| {
+                    let site = site.as_ref().map_err(Clone::clone)?;
+                    let text = render(module, route, gate, site).ok_or_else(|| {
                         format!("the machine of {} cannot be written in a route", role.name)
                     })?;
                     crate::routes::write(dir, module, &text)
