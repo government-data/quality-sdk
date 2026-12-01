@@ -30,6 +30,19 @@
 # $WORK/app and its certificate Traefik's on the internal entry point, as
 # in an installation.
 #
+# Also for tools/dev/platform.sh, which keeps this core running:
+# QS_VERIFY_CORE_NAME (the containers' prefix, default qs-verify-core),
+# QS_VERIFY_DOMAIN (the web's name), CORE_FILES_REF (the core's ref its
+# files are read at, default main), CORE_RESTART (a restart policy for the
+# API, the web, Traefik and PostgreSQL), CORE_PG_VOLUME (a named volume for
+# PostgreSQL's data), CORE_WEB_IMAGE (the core's web, routed at / below the
+# API and the modules), CORE_TRAEFIK_ARGS (an array of more `docker create`
+# arguments for Traefik) and CORE_EDGE_ALIASES (an array of more names of
+# Traefik on the edge network), CORE_CERT_DAYS (the web and internal
+# certificates' days, default 1). While the dev platform's qd-dev-…
+# containers exist, sourcing this file stops a verification: its cleanup
+# would remove the platform's Compose projects (quality-data, the modules').
+#
 # Sets: R (the installation's root), CORE (quality-data's folder), WEB (the
 # web origin), API_URL (the agent's `updater/v1` base), ADMIN_EMAIL and
 # ADMIN_PASSWORD (an invented account), and core_* functions. The caller
@@ -37,9 +50,9 @@
 
 PORT="${QS_VERIFY_PORT:-18443}"
 IPORT="${QS_VERIFY_INTERNAL_PORT:-19443}"
-DOMAIN=qd.qs-verify.test
+DOMAIN="${QS_VERIFY_DOMAIN:-qd.qs-verify.test}"
 INTERNAL_DOMAIN="${QS_VERIFY_INTERNAL_DOMAIN:-qs-verify-internal.test}"
-CN=qs-verify-core
+CN="${QS_VERIFY_CORE_NAME:-qs-verify-core}"
 EDGE="${QS_VERIFY_EDGE:-data-quality-edge}"
 WEB="https://$DOMAIN:$PORT"
 API_URL="https://$INTERNAL_DOMAIN:$IPORT/api"
@@ -47,10 +60,14 @@ ADMIN_EMAIL=admin@qs-verify.test
 ADMIN_PASSWORD="Qs-Verify-$RANDOM$RANDOM-Pw1"
 ALPINE="${ALPINE_IMAGE:-alpine:3}"
 SDK_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+if [ "${QD_DEV_PLATFORM:-}" != 1 ] && docker ps -a --format '{{.Names}}' | grep -q '^qd-dev-'; then
+  echo "the dev platform is up (qd-dev-… containers): run tools/dev/platform.sh down --purge first"
+  exit 2
+fi
 
-# The core's files at main, read through gh (no checkout needed).
+# The core's files at CORE_FILES_REF, read through gh (no checkout needed).
 core_file() { # PATH DEST
-  gh api "repos/government-data/core/contents/$1?ref=main" --jq .content | base64 -d >"$2"
+  gh api "repos/government-data/core/contents/$1?ref=${CORE_FILES_REF:-main}" --jq .content | base64 -d >"$2"
 }
 
 core_compose() { # ARGS: the core stand-in's project, as the agent runs it
@@ -66,7 +83,7 @@ core_down() {
   if [ -f "$CORE/current/compose.yml" ]; then
     core_compose down --volumes --remove-orphans --timeout 2 >/dev/null 2>&1
   fi
-  docker rm -f "$CN-traefik" "$CN-api" >/dev/null 2>&1
+  docker rm -f "$CN-traefik" "$CN-api" "$CN-web" >/dev/null 2>&1
   docker network rm "$EDGE" "$CN-net" >/dev/null 2>&1
   as_root "rm -rf -- '${WORK:?}/root' '${WORK:?}/ca' '${WORK:?}/updater' '${WORK:?}/secrets' '${WORK:?}/app'" >/dev/null 2>&1
 }
@@ -108,11 +125,17 @@ EOF
     core_file "infra/postgres/initdb/$f" "$WORK/initdb/$f"
   done
   chmod 0755 "$WORK/initdb" "$WORK"/initdb/*
+  local pg_volume="" pg_volumes=""
+  if [ -n "${CORE_PG_VOLUME:-}" ]; then
+    pg_volume="      - $CORE_PG_VOLUME:/var/lib/postgresql/data"
+    pg_volumes="volumes: { $CORE_PG_VOLUME: { name: $CORE_PG_VOLUME } }"
+  fi
   cat >"$CORE/current/compose.yml" <<EOF
 services:
   postgres:
     image: postgres:16-alpine
     container_name: $CN-postgres
+    restart: "${CORE_RESTART:-no}"
     environment:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: \${SUPER_PW}
@@ -122,6 +145,7 @@ services:
       QD_QUEUE_AUTH: certificate
     volumes:
       - $WORK/initdb:/docker-entrypoint-initdb.d:ro
+$pg_volume
     networks: [core]
     healthcheck:
       test: ["CMD", "pg_isready", "-U", "postgres", "-d", "quality_data"]
@@ -130,6 +154,7 @@ services:
 networks:
   core:
     name: $CN-net
+$pg_volumes
 EOF
   printf 'SUPER_PW=%s\nAPP_PW=%s\nPOSTGRES_SERVER_NAME=%s-postgres\n' "$super_pw" "$app_pw" "$CN" >"$CORE/.env"
   core_compose up --detach --wait --wait-timeout 90 postgres >"$WORK/core-up.log" 2>&1 ||
@@ -168,8 +193,13 @@ EOF
     -e OIDC_SIGNING_KEY_ES256_FILE=/run/secrets/oidc-signing-key-es256 -v "$WORK/secrets:/run/secrets:ro"
     -e "ADMIN_BOOTSTRAP_EMAIL=$ADMIN_EMAIL" -e "ADMIN_BOOTSTRAP_PASSWORD=$ADMIN_PASSWORD"
     -e OBS_VM=qs-verify -v "$WORK/ca:/run/qd-ca:ro" ${CORE_API_ARGS[@]+"${CORE_API_ARGS[@]}"})
-  docker run -d --name "$CN-api" --network "$CN-net" --network-alias api "${apienv[@]}" \
+  local restart=()
+  [ -n "${CORE_RESTART:-}" ] && restart=(--restart "$CORE_RESTART")
+  docker run -d --name "$CN-api" "${restart[@]}" --network "$CN-net" --network-alias api "${apienv[@]}" \
     "$QD_API_IMAGE" >/dev/null
+  if [ -n "${CORE_WEB_IMAGE:-}" ]; then
+    docker run -d --name "$CN-web" "${restart[@]}" --network "$CN-net" --network-alias web "$CORE_WEB_IMAGE" >/dev/null
+  fi
   local up=""
   for _ in $(seq 60); do
     docker logs "$CN-api" 2>&1 | grep -q '"msg":"listening"' && { up=yes; break; }
@@ -200,10 +230,10 @@ EOF
     -keyout "$WORK/traefik/internal.key" -out "$WORK/traefik/internal.csr" 2>/dev/null
   printf 'subjectAltName=DNS:%s\n' "$INTERNAL_DOMAIN" >"$WORK/traefik/san"
   openssl x509 -req -in "$WORK/traefik/internal.csr" -CA "$WORK/traefik/machines-ca.crt" \
-    -CAkey "$WORK/traefik/ca.key" -CAcreateserial -days 1 -extfile "$WORK/traefik/san" \
+    -CAkey "$WORK/traefik/ca.key" -CAcreateserial -days "${CORE_CERT_DAYS:-1}" -extfile "$WORK/traefik/san" \
     -out "$WORK/traefik/internal.crt" 2>/dev/null
   rm -f "$WORK/traefik/ca.key"
-  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 1 \
+  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days "${CORE_CERT_DAYS:-1}" \
     -subj "/CN=$DOMAIN" -addext "subjectAltName=DNS:$DOMAIN" \
     -keyout "$WORK/traefik/web.key" -out "$WORK/traefik/web.crt" 2>/dev/null
   chmod 0644 "$WORK"/traefik/*
@@ -213,6 +243,13 @@ EOF
   if [ "${CORE_APP_MACHINE:-}" = 1 ]; then
     cp "$WORK/app/machine.crt" "$CORE/internal/internal.crt"
     cp "$WORK/app/machine.key" "$CORE/internal/internal.key"
+  fi
+  # The core's web, with CORE_WEB_IMAGE: whatever the API's and the modules'
+  # routes leave (priority 1).
+  local web_router="" web_service=""
+  if [ -n "${CORE_WEB_IMAGE:-}" ]; then
+    web_router="    web: { rule: \"Host(\`$DOMAIN\`)\", priority: 1, entryPoints: [websecure], tls: {}, service: web-svc }"
+    web_service="    web-svc: { loadBalancer: { servers: [{ url: \"http://web:8080\" }] } }"
   fi
   cat >"$CORE/internal/core.yml" <<EOF
 tls:
@@ -226,10 +263,12 @@ http:
       tls: {}
       service: api-svc
       middlewares: [api-strip@file]
+$web_router
   services:
     api-svc:
       loadBalancer:
         servers: [{ url: "http://api:8080" }]
+$web_service
 EOF
   cat >"$WORK/traefik/traefik.yml" <<EOF
 global: { checkNewVersion: false, sendAnonymousUsage: false }
@@ -243,7 +282,8 @@ providers:
   file: { directory: /etc/traefik/dynamic, watch: true }
 EOF
   docker network create "$EDGE" >/dev/null
-  docker create --name "$CN-traefik" --network "$CN-net" --network-alias "$INTERNAL_DOMAIN" \
+  docker create --name "$CN-traefik" "${restart[@]}" ${CORE_TRAEFIK_ARGS[@]+"${CORE_TRAEFIK_ARGS[@]}"} \
+    --network "$CN-net" --network-alias "$INTERNAL_DOMAIN" \
     -p "127.0.0.1:$PORT:$PORT" -p "127.0.0.1:$IPORT:$IPORT" \
     -e "APP_DOMAIN=$DOMAIN" -e QD_TLS_MODE=file -e "INTERNAL_DOMAIN=$INTERNAL_DOMAIN" \
     -e INTERNAL_API_SERVICE=api-svc@file \
@@ -252,7 +292,9 @@ EOF
     -v "$WORK/traefik/middlewares.yml:/etc/traefik/dynamic/package/middlewares.yml:ro" \
     -v "$WORK/traefik:/etc/traefik/web:ro" \
     traefik:v3.6 --configFile=/etc/traefik/traefik.yml >/dev/null
-  docker network connect --alias "$DOMAIN" "$EDGE" "$CN-traefik"
+  local aliases=(--alias "$DOMAIN")
+  for a in ${CORE_EDGE_ALIASES[@]+"${CORE_EDGE_ALIASES[@]}"}; do aliases+=(--alias "$a"); done
+  docker network connect "${aliases[@]}" "$EDGE" "$CN-traefik"
   docker start "$CN-traefik" >/dev/null
   for _ in $(seq 30); do
     [ "$(core_agent_call GET /updater/v1/version -o /dev/null -w '%{http_code}')" = 200 ] && return 0

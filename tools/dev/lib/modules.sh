@@ -1,0 +1,183 @@
+# shellcheck shell=bash
+# The modules of the dev platform (tools/dev/platform.sh): where each one's
+# checkout is, which files its package holds, and where each of its images
+# comes from. Sourced by platform.sh, which sets SRC, DEV and HERE.
+#
+# A package is made as the module's release makes it (tools/package.sh of
+# its repository: the same files, mode u=rwX,go=rX, owner 0, GNU tar so no
+# pax global header), but from the checkout's working tree (tracked and
+# untracked files, not ignored ones), so a change shows before it is
+# committed. Then the stand-ins of a development machine, written into the
+# package's copy only (decision 0019's V3 did the same):
+#
+#   data-quality-edge, data-quality-db   qd-dev-edge, qd-dev-db (a development
+#                                        stack may hold the real names)
+#
+# Images: public ones by the digest the module pins (pulled once), the
+# module's own built from the checkout (a Rust binary built in a container
+# capped at 2 CPUs and QD_DEV_BUILD_MEMORY, then copied into the release's
+# distroless base), or the CI artifact of the checkout's commit.
+
+PIN_TRAEFIK=docker.io/library/traefik@sha256:31267173a15b4944e797a76ffd9c419707c8d8b32fe5b610f80cd0cfa05f372d
+PIN_RUSTFS=docker.io/rustfs/rustfs@sha256:b81d16a90ee25bd9511280127ca1471788c6e874cf0f0da759645f46b2dc1d74
+PIN_GRAFANA=docker.io/grafana/grafana@sha256:9f7aa1e1e3246aade5792d35a738049f7f32f89cd51d1956cf426a4e86268a84
+PIN_LOKI=docker.io/grafana/loki@sha256:0db216b630ae1f348a1584c67f3cead8b4c1fc839169a39501db664744158e28
+PIN_MIMIR=docker.io/grafana/mimir@sha256:e4ff85d922c7c0a5131576d2659a1b98b3abfd73c92448dccf8ad3a6049a7ed8
+PIN_ALLOY=docker.io/grafana/alloy@sha256:8ab871206bd2d8f89277f53abffee5f452a293980788d52f85fa183a87a505a4
+PIN_VALKEY=docker.io/valkey/valkey@sha256:139d21c97b1a956e42e29b1e4ede4752a6ff52d1a0db9ef0ff4954a570f23976
+PIN_TRINO=docker.io/trinodb/trino@sha256:2704eb53935af5e582d63d6033e9bf99d20c325e9b0e30b1016ef59a4773979f
+PIN_BUSYBOX=docker.io/library/busybox@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
+RUST_BUILDER=docker.io/library/rust:1.90-bookworm
+DISTROLESS=gcr.io/distroless/cc-debian12:nonroot
+
+# The modules in the order they are added: what each requires comes first.
+modules_of() { # WITH_TRINO
+  if [ "$1" = 1 ]; then
+    echo lake-rustfs observability docs orchestrator engine-trino query-trino bi-superset
+  else
+    echo lake-rustfs observability docs orchestrator qd-dev-sql bi-superset
+  fi
+}
+
+# module_spec NAME: M_REPO (the checkout), M_DIR (the module's folder in
+# it), M_FILES (the package's paths in that folder; `.` is all of it but
+# Dockerfile and crates/, as orchestrator's tools/package.sh) and M_IMAGES
+# (NAME=SOURCE: pin:REF, docker:DOCKERFILE, rust:PACKAGE:BIN[+BIN], lake-admin).
+module_spec() {
+  M_DIR=. M_FILES=(module.yaml compose.yml) M_IMAGES=()
+  case "$1" in
+    lake-rustfs)
+      M_REPO="$SRC/lake-rustfs" M_FILES=(module.yaml compose.yml compose)
+      M_IMAGES=("rustfs=pin:$PIN_RUSTFS" "gate=pin:$PIN_TRAEFIK" admin=lake-admin) ;;
+    observability)
+      M_REPO="$SRC/grafana" M_FILES=(module.yaml compose.yml config locales)
+      M_IMAGES=("grafana=pin:$PIN_GRAFANA" "loki=pin:$PIN_LOKI" "mimir=pin:$PIN_MIMIR"
+        "alloy=pin:$PIN_ALLOY" "gate=pin:$PIN_TRAEFIK") ;;
+    docs) M_REPO="$SRC/docs" M_IMAGES=(web=docker:Dockerfile) ;;
+    orchestrator)
+      M_REPO="$SRC/orchestrator" M_DIR=modules/orchestrator M_FILES=(.)
+      M_IMAGES=(orchestrator=rust:orchestrator-server:orchestrator) ;;
+    engine-trino)
+      M_REPO="$SRC/orchestrator" M_DIR=modules/engine-trino M_FILES=(.)
+      M_IMAGES=("trino=pin:$PIN_TRINO" "proxy=pin:$PIN_TRAEFIK"
+        "engine-trino=rust:engine-trino-service:trino-job-runner+trino-rules") ;;
+    query-trino)
+      M_REPO="$SRC/query-trino" M_FILES=(module.yaml compose.yml proxy trino)
+      M_IMAGES=("trino=pin:$PIN_TRINO" "proxy=pin:$PIN_TRAEFIK") ;;
+    bi-superset)
+      M_REPO="$SRC/bi-superset" M_IMAGES=(superset=docker:image/Dockerfile "valkey=pin:$PIN_VALKEY") ;;
+    qd-dev-sql) # a stand-in provider of sql-query without Trino
+      M_REPO="$HERE" M_DIR=sql-query M_IMAGES=("coordinator=pin:$PIN_BUSYBOX") ;;
+    *) echo "unknown module $1 (modules: $(modules_of 1) qd-dev-sql)" >&2; return 1 ;;
+  esac
+}
+
+# package NAME: the package from the working tree, into
+# $DEV/packages/out/NAME/<version>.tar.gz (the agent names a version's
+# folder after the package's file); prints its path.
+package() {
+  module_spec "$1" || return 1
+  local stage="$DEV/packages/$1" src="$M_REPO/$M_DIR" out version
+  [ -f "$src/module.yaml" ] || { echo "no $src/module.yaml" >&2; return 1; }
+  rm -rf -- "${stage:?}" && mkdir -p "$stage"
+  (cd "$src" && git ls-files -co --exclude-standard -z -- "${M_FILES[@]}") |
+    (cd "$src" && tar --null -T - -cf -) | tar -x -C "$stage"
+  if [ "${M_FILES[*]}" = . ]; then rm -rf -- "${stage:?}/Dockerfile" "${stage:?}/crates"; fi
+  local f
+  for f in "$stage"/compose.yml "$stage"/*.yml; do
+    [ -f "$f" ] || continue
+    sed -i -e 's/\bdata-quality-edge\b/qd-dev-edge/g' -e 's/\bdata-quality-db\b/qd-dev-db/g' "$f"
+  done
+  chmod -R u=rwX,go=rX "$stage"
+  version="$(sed -n 's/^version: *\([^ #]*\).*$/\1/p' "$stage/module.yaml")"
+  out="$DEV/packages/out/$1/$version.tar.gz"
+  rm -rf -- "$DEV/packages/out/$1" && mkdir -p "$DEV/packages/out/$1"
+  tar -C "$stage" --sort=name --owner=0 --group=0 --numeric-owner --format=gnu -cf - . | gzip -n >"$out"
+  echo "$out"
+}
+
+wait_for_builds() { # no build of another session at the same time (AGENTS.md)
+  while pgrep -x rustc >/dev/null || pgrep -x cc1plus >/dev/null; do
+    echo "waiting: a compiler runs on this machine"
+    sleep 60
+  done
+}
+
+rust_image() { # TAG REPO PACKAGE BINS(+-separated): built capped, in a container
+  local tag=$1 repo=$2 pkg=$3 bins=$4 b
+  local ctx="$DEV/build/$pkg"
+  wait_for_builds
+  docker image inspect "$RUST_BUILDER" >/dev/null 2>&1 || docker pull -q "$RUST_BUILDER" >/dev/null
+  echo "building $pkg in a container (2 CPUs, ${QD_DEV_BUILD_MEMORY:-4g}): the first build takes minutes" >&2
+  nice -n 19 ionice -c3 docker run --rm --name "qd-dev-build-$pkg" --cpus 2 --memory "${QD_DEV_BUILD_MEMORY:-4g}" \
+    -e CARGO_BUILD_JOBS=2 -e CARGO_HOME=/cargo -v "$repo:/src:ro" -v qd-dev-cargo:/cargo \
+    -v "qd-dev-target-$pkg:/target" -w /src "$RUST_BUILDER" \
+    cargo build --release --locked -p "$pkg" --target-dir /target >&2 || return 1
+  rm -rf -- "${ctx:?}" && mkdir -p "$ctx"
+  local copy=() first=""
+  for b in ${bins//+/ }; do
+    docker run --rm -v "qd-dev-target-$pkg:/target:ro" "$PIN_BUSYBOX" cat "/target/release/$b" >"$ctx/$b"
+    chmod 0755 "$ctx/$b"
+    copy+=("COPY $b /usr/local/bin/$b")
+    [ -n "$first" ] || first=$b
+  done
+  printf 'FROM %s\n%s\nUSER nonroot\nENTRYPOINT ["/usr/local/bin/%s"]\n' "$DISTROLESS" \
+    "$(printf '%s\n' "${copy[@]}")" "$first" >"$ctx/Dockerfile"
+  docker build -q -t "$tag" "$ctx" >/dev/null || return 1
+}
+
+lake_admin_image() { # the adapter of the checkout's commit: local, CI's, or built
+  local sha
+  sha="$(git -C "$SRC/lake-rustfs" rev-parse HEAD)"
+  local tag="lake-rustfs-admin:$sha"
+  if ! docker image inspect "$tag" >/dev/null 2>&1; then
+    local run
+    run="$(gh run list -R government-data/rustfs --commit "$sha" --json databaseId -q '.[].databaseId' 2>/dev/null | head -5)"
+    for r in $run; do
+      mkdir -p "$DEV/build/ci" && rm -rf "$DEV/build/ci/"*
+      gh run download "$r" -R government-data/rustfs -n image-lake-rustfs-admin -D "$DEV/build/ci" >/dev/null 2>&1 || continue
+      docker load -i "$DEV"/build/ci/*.tar >/dev/null && break
+    done
+  fi
+  docker image inspect "$tag" >/dev/null 2>&1 || rust_image "$tag" "$SRC/lake-rustfs" lake-rustfs-admin lake-rustfs-admin ||
+    return 1
+  # Loaded or built here, it has no registry digest: named by its id, as
+  # module.sh does (the master runs none of lake-rustfs's services).
+  echo "qd-dev.invalid/lake-rustfs-admin@$(docker image inspect "$tag" --format '{{.Id}}')"
+}
+
+# images NAME [--build]: NAME=REF for each image of the module, into
+# $DEV/images/NAME; with --build (or none recorded yet) its own are built.
+images() {
+  local m=$1 file="$DEV/images/$1" spec name src ref stamp
+  module_spec "$m" || return 1
+  if [ "${2:-}" != --build ] && [ -s "$file" ]; then cat "$file"; return; fi
+  mkdir -p "$DEV/images"
+  stamp="$(date +%Y%m%d%H%M%S)"
+  : >"$file.new"
+  for spec in "${M_IMAGES[@]}"; do
+    name="${spec%%=*}" src="${spec#*=}"
+    case "$src" in
+      pin:*)
+        ref="${src#pin:}"
+        docker image inspect "$ref" >/dev/null 2>&1 || docker pull -q "$ref" >/dev/null || return 1 ;;
+      docker:*)
+        wait_for_builds
+        ref="qd-dev/$m-$name:$stamp"
+        echo "building $ref from $M_REPO" >&2
+        nice -n 19 docker build -q -f "$M_REPO/${src#docker:}" -t "$ref" "$M_REPO" >/dev/null || return 1 ;;
+      rust:*)
+        local rest="${src#rust:}"
+        ref="qd-dev/$m-$name:$stamp"
+        rust_image "$ref" "$M_REPO" "${rest%%:*}" "${rest#*:}" || return 1 ;;
+      lake-admin) ref="$(lake_admin_image)" || return 1 ;;
+    esac
+    echo "$name=$ref" >>"$file.new"
+  done
+  if [ -s "$file" ]; then # the images built before, once nothing runs them
+    grep -o 'qd-dev/[^ ]*' "$file" | grep -v -x -F -f <(grep -o 'qd-dev/[^ ]*' "$file.new") |
+      xargs -r docker rmi >/dev/null 2>&1 || true
+  fi
+  mv "$file.new" "$file"
+  cat "$file"
+}
