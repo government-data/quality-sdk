@@ -135,6 +135,9 @@ impl Installer for Fake {
     fn hand_registry_token(&self) {
         let _ = self.call("token_handed", "");
     }
+    fn sync_module_hosts(&self) {
+        let _ = self.call("hosts_synced", "");
+    }
     fn wait(&self, d: Duration) {
         let _ = self.call("wait", &d.as_secs().to_string());
     }
@@ -217,6 +220,7 @@ fn a_fresh_install_stops_after_prepare_then_goes_to_the_end() {
             "early_tell ",
             "token_handed ",
             "provision ",
+            "hosts_synced ",
             "healthy 1.0.0",
             "tell_modules ",
             "report 1.0.0"
@@ -259,6 +263,7 @@ fn without_the_internal_certificate_it_stops_after_the_start_and_resumes() {
             "early_tell ",
             "token_handed ",
             "provision ",
+            "hosts_synced ",
             "healthy 1.0.0",
             "tell_modules ",
             "report 1.0.0"
@@ -277,8 +282,12 @@ fn a_failure_or_a_crash_at_any_step_says_where_and_a_second_run_resumes_there() 
         ("put_version", "prepare", &PREPARE),
         ("start", "start", &["start "]),
         ("provision", "provision", &PROVISION),
-        ("healthy", "verify", &["healthy 1.0.0"]),
-        ("tell_modules", "verify", &["healthy 1.0.0"]),
+        ("healthy", "verify", &["hosts_synced ", "healthy 1.0.0"]),
+        (
+            "tell_modules",
+            "verify",
+            &["hosts_synced ", "healthy 1.0.0"],
+        ),
         ("report", "", &[]),
     ];
     for (fail, step, again) in resumed {
@@ -443,6 +452,7 @@ fn a_wrong_answer_fails_at_once() {
             "early_tell ",
             "token_handed ",
             "provision ",
+            "hosts_synced ",
             "healthy 1.0.0",
             "report_failed 1.0.0"
         ]
@@ -476,5 +486,21 @@ fn the_modules_are_told_and_the_token_handed_before_provisioning() {
         Ok(Done::Installed { .. })
     ));
     assert_eq!(fake.calls()[..3], PROVISION);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn the_modules_hosts_are_written_after_provisioning_and_again_on_resume() {
+    // A lake machine approved while a module waited at provision is in no
+    // module's hosts.yml yet: verify writes them before it asks anything.
+    let (fake, files, dir) = at_verify("hosts");
+    fake.no_answer.set(Some(("healthy", u32::MAX)));
+    install(&fake, &files, None).unwrap_err();
+    let calls = fake.calls();
+    let at = |what: &str| calls.iter().position(|c| c == what).unwrap();
+    assert!(at("provision ") < at("hosts_synced ") && at("hosts_synced ") < at("healthy 1.0.0"));
+    fake.no_answer.set(None);
+    install(&fake, &files, None).unwrap();
+    assert_eq!(fake.calls()[..2], ["hosts_synced ", "healthy 1.0.0"]);
     std::fs::remove_dir_all(dir).unwrap();
 }
