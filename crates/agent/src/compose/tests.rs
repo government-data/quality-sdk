@@ -373,11 +373,17 @@ fn start_writes_the_installed_modules_routes_and_removes_the_others() {
     std::fs::create_dir_all(&routes).unwrap();
     std::fs::write(routes.join("internal.yml"), "core's").unwrap();
     std::fs::write(routes.join("module-docs.yml"), "removed module").unwrap();
+    std::fs::write(
+        r.join("opt/quality-data/quality-data/.env"),
+        "APP_DOMAIN=qd.example.test\n",
+    )
+    .unwrap();
     c.start().unwrap();
+    let text = std::fs::read_to_string(routes.join("module-lake-rustfs.yml")).unwrap();
+    assert!(text.contains("http://lake-rustfs-console:9001"), "{text}");
     assert!(
-        std::fs::read_to_string(routes.join("module-lake-rustfs.yml"))
-            .unwrap()
-            .contains("http://lake-rustfs-console:9001")
+        text.contains("Host(`qd.example.test`)"),
+        "the core's domain: {text}"
     );
     assert!(!routes.join("module-docs.yml").exists());
     assert!(routes.join("internal.yml").exists());

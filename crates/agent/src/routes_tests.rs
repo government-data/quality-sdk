@@ -15,19 +15,32 @@ fn manifest(name: &str, rest: &str) -> Option<Manifest> {
     Some(Manifest::parse(&format!("name: {name}\nversion: 1.0.0\n{rest}")).unwrap())
 }
 
+fn site() -> Site {
+    Site::parse("APP_DOMAIN=qd.example.test\nINTERNAL_DOMAIN=vm-1.example.test\nQD_TLS_MODE=acme\n")
+        .unwrap()
+}
+
+fn on_site() -> Result<Site, String> {
+    Ok(site())
+}
+
 const DOCS: &str = "route: { path: /docs, service: web, port: 8080 }\nauth: forward\n";
 
 #[test]
 fn a_forward_route_names_the_core_s_chain_and_gate() {
     let m = manifest("docs", DOCS).unwrap();
-    let text = render("docs", m.route.as_ref().unwrap(), m.auth, called_inside(&m));
+    let text = render(
+        "docs",
+        m.route.as_ref().unwrap(),
+        m.auth,
+        called_inside(&m),
+        &site(),
+    );
     for line in [
-        "{{ $domain := env \"APP_DOMAIN\" | default \"localhost\" }}",
-        "{{ $resolver := \"letsencrypt\" }}{{ if eq (env \"QD_TLS_MODE\") \"file\" }}{{ $resolver = \"\" }}{{ end }}",
         "    module-docs:",
-        "      rule: \"Host(`{{ $domain }}`) && (Path(`/docs`) || PathPrefix(`/docs/`))\"",
+        "      rule: \"Host(`qd.example.test`) && (Path(`/docs`) || PathPrefix(`/docs/`))\"",
         "      entryPoints: [websecure]",
-        "        certResolver: \"{{ $resolver }}\"",
+        "        certResolver: \"letsencrypt\"",
         "      priority: 50",
         "      service: module-docs",
         "      middlewares: [module-chain@file, module-forward-auth@file]",
@@ -35,6 +48,11 @@ fn a_forward_route_names_the_core_s_chain_and_gate() {
     ] {
         assert!(text.lines().any(|l| l == line), "{line}\n---\n{text}");
     }
+    // Nothing is left for Traefik's environment to fill in.
+    assert!(!text.contains("{{"), "{text}");
+    let file = Site::parse("APP_DOMAIN=qd.example.test\nQD_TLS_MODE=file\n").unwrap();
+    let text = render("docs", m.route.as_ref().unwrap(), m.auth, false, &file);
+    assert!(text.contains("        certResolver: \"\"\n"), "{text}");
 }
 
 #[test]
@@ -45,7 +63,13 @@ fn a_route_without_forward_has_no_gate_of_the_core() {
         "route: { path: /lake, service: console, port: 9001 }\n",
     ] {
         let m = manifest("lake-rustfs", rest).unwrap();
-        let text = render("lake-rustfs", m.route.as_ref().unwrap(), m.auth, false);
+        let text = render(
+            "lake-rustfs",
+            m.route.as_ref().unwrap(),
+            m.auth,
+            false,
+            &site(),
+        );
         assert!(
             text.contains("      middlewares: [module-chain@file]\n"),
             "{text}"
@@ -64,7 +88,7 @@ fn sync_writes_the_installed_routes_and_removes_the_others() {
         ("old".to_string(), None),
         ("docs".to_string(), manifest("docs", DOCS)),
     ];
-    sync(&dir, &installed).unwrap();
+    sync(&dir, &installed, &on_site()).unwrap();
     let mut names: Vec<_> = std::fs::read_dir(&dir)
         .unwrap()
         .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
@@ -85,7 +109,7 @@ fn sync_writes_the_installed_routes_and_removes_the_others() {
         .modified()
         .unwrap();
     std::thread::sleep(std::time::Duration::from_millis(20));
-    sync(&dir, &installed).unwrap();
+    sync(&dir, &installed, &on_site()).unwrap();
     let after = std::fs::metadata(dir.join("module-docs.yml"))
         .unwrap()
         .modified()
@@ -93,27 +117,32 @@ fn sync_writes_the_installed_routes_and_removes_the_others() {
     assert_eq!(before, after);
 
     // The module gone: its route goes.
-    sync(&dir, &installed[..1]).unwrap();
+    sync(&dir, &installed[..1], &on_site()).unwrap();
     assert!(!dir.join("module-docs.yml").exists());
     std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
-fn a_route_needs_the_folder_and_none_needs_nothing() {
+fn a_route_needs_the_folder_and_the_site_and_none_needs_nothing() {
     let dir = root("missing").join("internal");
+    let no_site = Err("quality-data/.env: not there".to_string());
     assert!(sync(
         &dir,
-        &[("quality-data".into(), manifest("quality-data", ""))]
+        &[("quality-data".into(), manifest("quality-data", ""))],
+        &no_site
     )
     .is_ok());
-    let err = sync(&dir, &[("docs".into(), manifest("docs", DOCS))]).unwrap_err();
+    let docs = [("docs".into(), manifest("docs", DOCS))];
+    let err = sync(&dir, &docs, &on_site()).unwrap_err();
     assert!(err.contains("module-docs.yml"), "{err}");
+    let err = sync(&dir, &docs, &no_site).unwrap_err();
+    assert!(err.contains("quality-data/.env"), "{err}");
 }
 
 #[test]
 fn remove_takes_one_module_s_route_away() {
     let dir = root("remove");
-    sync(&dir, &[("docs".into(), manifest("docs", DOCS))]).unwrap();
+    sync(&dir, &[("docs".into(), manifest("docs", DOCS))], &on_site()).unwrap();
     remove(&dir, "docs").unwrap();
     assert!(!dir.join("module-docs.yml").exists());
     remove(&dir, "docs").unwrap();
@@ -130,10 +159,16 @@ fn a_module_the_core_calls_gets_a_router_on_the_internal_entry_point() {
     )
     .unwrap();
     assert!(called_inside(&m));
-    let text = render("orchestrator", m.route.as_ref().unwrap(), m.auth, true);
+    let text = render(
+        "orchestrator",
+        m.route.as_ref().unwrap(),
+        m.auth,
+        true,
+        &site(),
+    );
     for line in [
         "    module-orchestrator-internal:",
-        "      rule: \"Host(`{{ env \"INTERNAL_DOMAIN\" | default \"internal.localhost\" }}`) && PathPrefix(`/modules/orchestrator/`)\"",
+        "      rule: \"Host(`vm-1.example.test`) && PathPrefix(`/modules/orchestrator/`)\"",
         "      entryPoints: [internal]",
         "        options: machines",
         "      middlewares: [module-orchestrator-internal-strip, module-orchestrator-internal-certificate]",
@@ -178,13 +213,13 @@ fn internal_hosts_are_tcp_routers_passed_through_on_websecure() {
         ("observability".to_string(), with_route),
         ("other".to_string(), without),
     ];
-    sync(&dir, &installed).unwrap();
+    sync(&dir, &installed, &on_site()).unwrap();
     let text = std::fs::read_to_string(dir.join("module-observability.yml")).unwrap();
     for line in [
         "    module-observability:",
         "tcp:",
         "    module-observability-mimir:",
-        "      rule: \"HostSNI(`mimir.{{ env \"INTERNAL_DOMAIN\" | default \"internal.localhost\" }}`)\"",
+        "      rule: \"HostSNI(`mimir.vm-1.example.test`)\"",
         "      entryPoints: [websecure]",
         "        passthrough: true",
         "          - address: \"observability-gate:8443\"",
@@ -192,8 +227,7 @@ fn internal_hosts_are_tcp_routers_passed_through_on_websecure() {
     ] {
         assert!(text.lines().any(|l| l == line), "{line}\n---\n{text}");
     }
-    // Traefik renders the template before it reads the YAML: the TCP
-    // part is a top-level key after the HTTP one.
+    // The TCP part is a top-level key after the HTTP one.
     assert!(
         text.contains("\ntcp:\n  routers:\n")
             && text.contains("\n  services:\n    module-observability-mimir:")
@@ -203,7 +237,7 @@ fn internal_hosts_are_tcp_routers_passed_through_on_websecure() {
         other.contains("module-other-trino") && !other.contains("http:"),
         "{other}"
     );
-    sync(&dir, &[]).unwrap();
+    sync(&dir, &[], &on_site()).unwrap();
     assert!(
         !dir.join("module-other.yml").exists(),
         "removed with the module"
