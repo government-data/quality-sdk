@@ -104,10 +104,16 @@ fn versions_start_at_one_and_each_topic_version_appears_once() {
         "consumes:\n  events:\n    - { topic: core.iam.changed, version: 1 }\n    - { topic: core.iam.changed, version: 1 }\n",
         "provides:\n  events:\n    - { topic: orchestrator.run, version: 0, schema: s.json }\n",
         "provides:\n  events:\n    - { topic: orchestrator.run, version: 1, schema: a.json }\n    - { topic: orchestrator.run, version: 1, schema: b.json }\n",
-        "consumes:\n  events:\n    - { topic: core.iam.changed, version: 1, schema: s.json }\n",
     ] {
         assert!(manifest("orchestrator", events).is_err(), "{events}");
     }
+    // A consumed topic has no schema: the key is not read.
+    let schema =
+        "consumes:\n  events:\n    - { topic: core.iam.changed, version: 1, schema: s.json }\n";
+    assert_eq!(
+        manifest("orchestrator", schema).unwrap().unknown_keys,
+        ["consumes.events.0.schema"]
+    );
     let both = "consumes:\n  events:\n    - { topic: core.iam.changed, version: 1 }\n    - { topic: core.iam.changed, version: 2 }\n";
     assert_eq!(
         manifest("orchestrator", both)

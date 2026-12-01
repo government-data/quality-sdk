@@ -22,7 +22,6 @@ pub const MAX_INTERNAL_HOSTS: usize = 8;
 
 /// One of `internal_hosts`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct InternalHost {
     /// The first label of the host: `<prefix>.<internal>`.
     pub prefix: String,

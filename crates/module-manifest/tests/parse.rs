@@ -129,10 +129,28 @@ provides:
 }
 
 #[test]
-fn a_key_it_does_not_know_or_a_wrong_type_is_malformed() {
-    malformed("name: docs\nversion: 0.1.0\nlicence: x\n");
-    malformed("name: docs\nversion: 0.1.0\nhealth: { probes: [] }\n");
+fn a_key_it_does_not_know_is_ignored_and_listed() {
+    let m = Manifest::parse(
+        "name: docs\nversion: 0.1.0\nlicence: x\nhealth: { probes: [], services: [web] }\n\
+         route: { path: /docs, service: web, port: 80 }\n\
+         menu: { label: { en: Docs, es: Docs }, badge: new }\n",
+    )
+    .unwrap();
+    assert_eq!(m.unknown_keys, ["licence", "health.probes", "menu.badge"]);
+    assert_eq!(m.health.services, ["web"]);
+    assert_eq!(m.menu.unwrap().label.en, "Docs");
+    let plain = Manifest::parse("name: docs\nversion: 0.1.0\n").unwrap();
+    assert!(plain.unknown_keys.is_empty());
+}
+
+#[test]
+fn a_wrong_type_or_a_missing_field_is_malformed() {
     malformed("name: docs\nversion: one\n");
     malformed("name: docs\n");
     malformed("name: docs\nversion: 0.1.0\nrequires: { capabilities: [{ name: lake }] }\n");
+    malformed("name: docs\nversion: 0.1.0\nhealth: { services: web }\n");
+    malformed(
+        "name: docs\nversion: 0.1.0\nroute: { path: /docs, service: web, port: 80 }\n\
+         menu: { label: { en: Docs, es: Docs }, icon: [a] }\n",
+    );
 }

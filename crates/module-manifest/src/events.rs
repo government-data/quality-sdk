@@ -19,7 +19,6 @@ pub const CORE_TOPIC_PREFIX: &str = "core.";
 
 /// A topic a module publishes, at a version, with its schema.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct ProvidedEvent {
     /// `<module>.<name>`: the publishing module's name, `.`, then `[a-z0-9_.]`.
     pub topic: String,
@@ -30,7 +29,6 @@ pub struct ProvidedEvent {
 
 /// A topic a module reads, at a version.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct ConsumedEvent {
     pub topic: String,
     pub version: u32,
@@ -38,7 +36,6 @@ pub struct ConsumedEvent {
 
 /// What a module consumes from others.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Consumes {
     #[serde(default)]
     pub events: Vec<ConsumedEvent>,

@@ -55,7 +55,6 @@ fn a_role_names_its_services_and_its_strategy() {
     for role in [
         "    - { name: lake, strategy: all }\n",
         "    - { name: lake, services: [rustfs] }\n",
-        "    - { name: lake, services: [rustfs], strategy: all, images: [x] }\n",
     ] {
         assert!(
             matches!(
@@ -65,6 +64,11 @@ fn a_role_names_its_services_and_its_strategy() {
             "{role}"
         );
     }
+    let images = manifest("    - { name: lake, services: [rustfs], strategy: all, images: [x] }\n");
+    assert_eq!(
+        Manifest::parse(&images).unwrap().unknown_keys,
+        ["topology.roles.0.images"]
+    );
     let why = refused("    - { name: lake, services: [], strategy: all }\n");
     assert!(why.contains("1 to 32 services"), "{why}");
     let many: Vec<String> = (0..33).map(|i| format!("s{i}")).collect();

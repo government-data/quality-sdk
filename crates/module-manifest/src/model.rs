@@ -22,7 +22,6 @@ pub const MAX_CHECK_TIMEOUT_SECS: u64 = 300;
 
 /// A module's `module.yaml`.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Manifest {
     /// The module's name: its folder, its Compose project.
     pub name: String,
@@ -81,11 +80,16 @@ pub struct Manifest {
     config: Option<IgnoredAny>,
     #[serde(default)]
     requirements: Option<IgnoredAny>,
+    /// The keys this crate does not know, as dotted paths (`menu.badge`,
+    /// `data.volumes.0.extra`): ignored, so a manifest written for a newer
+    /// agent still reads, and told back for the agent to log. A known key
+    /// with a wrong value is still malformed.
+    #[serde(skip)]
+    pub unknown_keys: Vec<String>,
 }
 
 /// What a module provides.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Provides {
     #[serde(default)]
     pub capabilities: Vec<ProvidedCapability>,
@@ -99,7 +103,6 @@ pub struct Provides {
 
 /// A capability a module provides.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct ProvidedCapability {
     pub name: String,
     pub version: u32,
@@ -114,7 +117,6 @@ pub struct ProvidedCapability {
 
 /// How a provider's agent may hold the capability's consumers.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct ProviderHold {
     /// The longest a hold lasts: `<n>s`, `<n>m` or `<n>h`.
     pub ttl: String,
@@ -124,7 +126,6 @@ pub struct ProviderHold {
 
 /// What a module requires.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Requires {
     #[serde(default)]
     pub capabilities: Vec<RequiredCapability>,
@@ -133,7 +134,6 @@ pub struct Requires {
 /// A capability a module requires: by name, version and the protocols it
 /// uses.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct RequiredCapability {
     pub name: String,
     pub version: u32,
@@ -150,7 +150,6 @@ pub struct RequiredCapability {
 
 /// Where the core asks a consumer to hold the jobs that use the capability.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct ConsumerHold {
     pub path: String,
 }
@@ -161,7 +160,6 @@ pub struct ConsumerHold {
 /// `{"running": <n>, "scheduled_soon": <n>}`; the core sums the answers of
 /// every installed module, whose paths the agent tells it (decision 0002).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Drain {
     /// Absolute (`/` first), without a query: the core adds it.
     pub path: String,
@@ -170,7 +168,6 @@ pub struct Drain {
 /// The module's removal check (decision 0015), on its route of the
 /// `internal` entry point, as [`Drain`].
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Removal {
     /// Absolute (`/` first), without a query: the core adds it.
     pub path: String,
@@ -179,7 +176,6 @@ pub struct Removal {
 /// A module's health beyond its containers' Compose healthchecks, which are
 /// always required.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Health {
     /// Services that must each have a running container.
     #[serde(default)]
@@ -197,7 +193,6 @@ pub struct Health {
 
 /// A command run in a running container of a service: exit 0 is healthy.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Check {
     pub service: String,
     /// The program and its arguments, run without a shell.
@@ -212,11 +207,46 @@ fn check_timeout() -> u64 {
 
 impl Manifest {
     /// Parse and validate a manifest's text.
+    ///
+    /// A key it does not know is ignored and listed in
+    /// [`Manifest::unknown_keys`]; one under a role's secret
+    /// (`topology.roles[].secrets[]`, either a name or `{ name, from }`)
+    /// is still malformed, since that entry is told apart by its keys.
     pub fn parse(text: &str) -> Result<Self, ManifestError> {
-        let manifest: Self =
+        let Tracked(mut manifest, unknown) =
             serde_saphyr::from_str(text).map_err(|e| ManifestError::Malformed(e.to_string()))?;
+        manifest.unknown_keys = unknown;
         manifest.validate()?;
         Ok(manifest)
+    }
+}
+
+/// A manifest with the paths of the keys its model ignored.
+struct Tracked(Manifest, Vec<String>);
+
+impl<'de> Deserialize<'de> for Tracked {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let mut unknown = Vec::new();
+        let manifest = serde_ignored::deserialize(d, |path| unknown.push(dotted(&path)))?;
+        Ok(Self(manifest, unknown))
+    }
+}
+
+/// `path` as the manifest writes it, `menu.badge` or `data.volumes.0.x`:
+/// the keys and indexes alone, without the steps into an optional value.
+fn dotted(path: &serde_ignored::Path) -> String {
+    use serde_ignored::Path;
+    let (parent, step) = match path {
+        Path::Root => return String::new(),
+        Path::Seq { parent, index } => (parent, index.to_string()),
+        Path::Map { parent, key } => (parent, key.clone()),
+        Path::Some { parent }
+        | Path::NewtypeStruct { parent }
+        | Path::NewtypeVariant { parent } => return dotted(parent),
+    };
+    match dotted(parent) {
+        p if p.is_empty() => step,
+        p => format!("{p}.{step}"),
     }
 }
 

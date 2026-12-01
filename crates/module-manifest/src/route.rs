@@ -39,7 +39,6 @@ const MAX_PATH: usize = 200;
 /// Where the module is served to people: Traefik's `websecure` routes
 /// `path` and everything under it to `service` on `port`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Route {
     /// `/` and one segment (`/docs`).
     pub path: String,
@@ -82,7 +81,6 @@ pub enum Auth {
 
 /// A text in each language the web speaks.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
 pub struct InLanguages {
     pub en: String,
     pub es: String,
@@ -90,7 +88,6 @@ pub struct InLanguages {
 
 /// The module's entry in the core's apps menu.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Menu {
     pub label: InLanguages,
     /// The page it opens, under the route; `route.path` + `/` without it.

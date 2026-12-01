@@ -32,7 +32,6 @@ const MAX_DESCRIPTION: usize = 200;
 
 /// The module's own actions and managed policies.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
 pub struct Permissions {
     #[serde(default)]
     pub actions: Vec<Action>,
@@ -42,7 +41,6 @@ pub struct Permissions {
 
 /// An action, `<module>:<Verb>`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
 pub struct Action {
     pub name: String,
     pub description: InLanguages,
@@ -50,7 +48,6 @@ pub struct Action {
 
 /// A managed policy, `<module>:<Name>`, and the actions it allows.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
 pub struct Policy {
     pub name: String,
     pub description: InLanguages,

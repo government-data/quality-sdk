@@ -48,7 +48,6 @@ pub const RESERVED_CLAIMS: &[&str] = &[
 
 /// The module's OIDC clients.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Oidc {
     /// The client people sign in through.
     #[serde(default)]
@@ -61,7 +60,6 @@ pub struct Oidc {
 /// The people's client: confidential, its redirect URIs made by the core
 /// from these paths and its own origin.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct OidcPeople {
     /// Under `route.path`, 1 to 8.
     pub redirect_paths: Vec<String>,
@@ -86,7 +84,6 @@ pub enum TokenAlg {
 
 /// A claim whose values are those whose action the person holds.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
 pub struct RoleClaim {
     pub name: String,
     /// Value: the action that gives it.
@@ -95,7 +92,6 @@ pub struct RoleClaim {
 
 /// The module's machine client.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct OidcMachine {
     /// The capabilities it consumes, each one of `requires.capabilities`;
     /// none when its audiences are all it asks for.
