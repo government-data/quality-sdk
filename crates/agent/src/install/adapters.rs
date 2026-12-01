@@ -131,6 +131,23 @@ impl Installer for Adapters {
         let host = crate::service::assemble(&self.paths).map_err(CallError::Failed)?;
         host.put_modules().map_err(call_error)
     }
+    fn tell_modules_early(&self) {
+        match crate::service::assemble(&self.paths) {
+            Ok(host) => host.tell_modules(),
+            Err(err) => tracing::warn!("quality-data was not told the installed modules: {err}"),
+        }
+    }
+    fn hand_registry_token(&self) {
+        match crate::service::registry(&self.paths) {
+            Ok(registry) => {
+                let supply = crate::registry::Supply::default();
+                crate::service::supply_registry(&supply, &registry, chrono::Utc::now());
+            }
+            Err(err) => {
+                tracing::warn!("the registry's token was not handed to quality-data: {err}");
+            }
+        }
+    }
     fn wait(&self, d: Duration) {
         std::thread::sleep(d);
     }

@@ -40,8 +40,11 @@ fn env(f: &Fake) -> BTreeMap<String, String> {
 fn add_waits_for_the_lake_and_is_refused_without_one() {
     let f = fake(&["lake-values", "lake-stores"]);
     let refused = add(&f, "observability").unwrap_err();
+    // It says what to do: join and approve a lake machine, run it again.
     assert!(
-        refused.contains("no lake machine is approved yet"),
+        refused.contains("no lake machine is approved yet")
+            && refused.contains("join a lake machine in Settings → Execution, approve it")
+            && refused.contains("run the command again"),
         "{refused}"
     );
     assert!(

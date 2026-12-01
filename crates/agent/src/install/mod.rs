@@ -9,10 +9,13 @@
 //!    writes `installed.json`).
 //! 3. **Start**: the modules that need nothing from the core started, each
 //!    provisioned first when its manifest asks for secrets (decision 0009).
-//! 4. **Provision**: once the internal certificate exists, each module that
-//!    needs the core (OIDC clients, a database role or permissions)
-//!    provisioned as `qd module add` does, then started (ruling R1 of
-//!    2026-11-29, decision 0012).
+//! 4. **Provision**: once the internal certificate exists, quality-data is
+//!    told the installed modules and handed the registry's token, as the
+//!    service's round does (so the modules' roles can be joined, and the
+//!    joined machines can pull, while a module waits for one: decisions
+//!    0013 and 0019); then each module that needs the core (OIDC clients, a
+//!    database role or permissions) provisioned as `qd module add` does,
+//!    then started (ruling R1 of 2026-11-29, decision 0012).
 //! 5. **Verify**: quality-data
 //!    answers the version, every module is healthy, quality-data is told
 //!    the installed modules, and `install.json` is removed. A call that
@@ -72,6 +75,13 @@ pub trait Installer {
     fn healthy(&self, version: &str) -> Result<(), CallError>;
     /// `PUT /updater/v1/modules`.
     fn tell_modules(&self) -> Result<(), CallError>;
+    /// Before provisioning: `PUT /updater/v1/modules` as the service tells
+    /// them (and the roles' secrets), so the modules' roles can be joined.
+    /// A failure is logged, not fatal: verify tells the modules again.
+    fn tell_modules_early(&self);
+    /// The registry's token for the joined machines (decision 0013),
+    /// handed once; a failure is logged, the service hands it again.
+    fn hand_registry_token(&self);
     /// Wait `d` before a call is tried again.
     fn wait(&self, d: Duration);
     /// A report of kind `install`, or with `failed` (where it stopped and
@@ -187,6 +197,8 @@ fn steps(
                 if !i.internal_certificate() {
                     return Ok(Done::NeedsCertificate { version: p.version });
                 }
+                i.tell_modules_early();
+                i.hand_registry_token();
                 until_answered(i, &|| i.provision()).map_err(|e| stopped("provision", &e))?;
                 p.step = Step::Verify;
             }
