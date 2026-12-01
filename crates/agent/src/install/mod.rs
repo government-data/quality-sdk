@@ -16,7 +16,10 @@
 //!    0013 and 0019); then each module that needs the core (OIDC clients, a
 //!    database role or permissions) provisioned as `qd module add` does,
 //!    then started (ruling R1 of 2026-11-29, decision 0012).
-//! 5. **Verify**: quality-data
+//! 5. **Verify**: every module's `hosts.yml` written from the core's
+//!    machines, as the service's round does (a lake machine approved while
+//!    a module waited for it is listed now; a module whose file changed is
+//!    brought up again: decision 0013, amendment of 2026-11-30); quality-data
 //!    answers the version, every module is healthy, quality-data is told
 //!    the installed modules, and `install.json` is removed. A call that
 //!    quality-data does not answer (no connection, or a TLS handshake that
@@ -82,6 +85,10 @@ pub trait Installer {
     /// The registry's token for the joined machines (decision 0013),
     /// handed once; a failure is logged, the service hands it again.
     fn hand_registry_token(&self);
+    /// Every module's `hosts.yml` from the core's machines, each module whose
+    /// file changed brought up again; a failure is logged, the service
+    /// writes them again at each round.
+    fn sync_module_hosts(&self);
     /// Wait `d` before a call is tried again.
     fn wait(&self, d: Duration);
     /// A report of kind `install`, or with `failed` (where it stopped and
@@ -203,6 +210,7 @@ fn steps(
                 p.step = Step::Verify;
             }
             Step::Verify => {
+                i.sync_module_hosts();
                 verify(i, &p.version).map_err(|e| stopped("verify", &e))?;
                 Progress::remove(&files.progress)?;
                 return Ok(Done::Installed { version: p.version });

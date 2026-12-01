@@ -148,6 +148,9 @@ impl Installer for Adapters {
             }
         }
     }
+    fn sync_module_hosts(&self) {
+        crate::service::sync_module_hosts(&self.paths);
+    }
     fn wait(&self, d: Duration) {
         std::thread::sleep(d);
     }
