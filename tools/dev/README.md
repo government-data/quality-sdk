@@ -1,72 +1,85 @@
 # The dev platform
 
 `tools/dev/platform.sh` keeps a whole Quality Data installation running on
-this machine for development: the core, PostgreSQL, a lake machine and every
+this machine for development, as the pilot runs it: the core (with
+PostgreSQL and Dolt), a lake machine, a Trino worker machine and every
 module, installed from the checkouts beside this repository by the agent's
-own code, and updated in place by its update engine when a module changes.
+own code and updated in place by its update engine when a module changes.
 No AWS, no ECR, no account.
 
 ```sh
 # once, and after the agent changes (one build at a time on the machine):
 nice -n 19 ionice -c3 cargo build -j 2 -p agent --example module_offline --example update_offline
 
-tools/dev/platform.sh up                 # the default profile (no Trino)
+tools/dev/platform.sh up                    # the full stack (as the pilot); --without-trino for less
 docker exec qd-dev-core-api /usr/local/bin/server admin-access --email you@example.com
-                                         # run it yourself: prints the first administrator's one-time link
-tools/dev/platform.sh reload docs        # after a change in ../docs
-tools/dev/platform.sh status
-tools/dev/platform.sh logs observability [-f]
-tools/dev/platform.sh down               # stops it; up starts it again
-tools/dev/platform.sh down --purge       # removes all of it
+                                            # run it yourself: it prints the first administrator's one-time link
+tools/dev/platform.sh reload docs           # after a change in ../docs (--no-build keeps the image)
+tools/dev/platform.sh status                # containers, versions, memory
+tools/dev/platform.sh logs engine-trino -f  # a module, or core, lake, agent
+tools/dev/platform.sh refresh               # the forwarders again, after recreating a container by hand
+tools/dev/platform.sh down                  # stops it; up starts it again
+tools/dev/platform.sh down --purge          # removes all of it (the build caches stay)
 ```
 
-The web is `https://localhost` (Traefik on 127.0.0.1:443 and :80, which
-redirects). Its certificate is self-signed: accept it once in the browser,
-or trust `~/.local/state/qd-dev/traefik/web.crt`.
+The web is `https://localhost` (Traefik on 127.0.0.1:443, and :80 which
+redirects). Its certificate is signed by the installation's CA: trust
+`~/.local/state/qd-dev/traefik/machines-ca.crt` in the browser (or accept
+the warning once). When 443 or 80 is taken, `up` stops and names who holds
+it; the core's dev stack (project `data-quality`) is stopped with
+`cd ~/compose/calidad && task down`. The script never stops another stack.
 
 ## What `up` makes
 
-| Piece | What runs | From |
+| Piece | Containers | From |
 | --- | --- | --- |
-| core | `qd-dev-core-api`, `-web`, `-traefik`, `-postgres` | the latest core release's images (CI artifacts `image-api`, `image-web` of the tag's commit), `--core-image REF`, or `--core-checkout DIR` (built) |
-| lake machine | project `qd-dev-lake`: RustFS, its gate, the admin adapter | lake-rustfs's package, as its node agent would run it |
+| core | `qd-dev-core-api`, `-web`, `-traefik`, `-postgres`, `-dolt` | the latest core release's images (CI artifacts `image-api`, `image-web` of the tag's commit), `--core-image REF`, or `--core-checkout DIR` |
+| lake machine `qd-dev-lake` | project `qd-dev-lake`: RustFS, its gate, the admin adapter | lake-rustfs's package, as its node agent would run it |
+| Trino worker `qd-dev-trino-1` | project `qd-dev-trino-1`: worker, lake-proxy | query-trino's `trino-worker` role, from the core's registry answer |
 | modules | one Compose project each, added by the agent (`module_offline add`) | each checkout's working tree |
 
 Modules, in order: `lake-rustfs` (../lake-rustfs; no service on the master),
 `observability` (../grafana), `docs` (../docs), `orchestrator`
-(../orchestrator/modules/orchestrator), `bi-superset` (../bi-superset).
-Without Trino, bi-superset's `sql-query` comes from `qd-dev-sql`, a stand-in
-that only sleeps (`tools/dev/sql-query/`). With `--with-trino`:
-`engine-trino` (../orchestrator/modules/engine-trino) and `query-trino`
-(../query-trino) instead.
+(../orchestrator/modules/orchestrator), `engine-trino`
+(../orchestrator/modules/engine-trino), `query-trino` (../query-trino; its
+services are the worker machine's) and `bi-superset` (../bi-superset). With
+`--without-trino`, engine-trino and query-trino are left out and
+bi-superset's `sql-query` comes from `qd-dev-sql`, a stand-in that only
+sleeps (`tools/dev/sql-query/`).
 
-The core is `tools/verify/module-core.sh`'s, kept running: the real API with
-its migrations, CA, OIDC provider and machine certificates, the real web,
-PostgreSQL 16 and Traefik 3.6 with the core's `middlewares.yml` and
-`internal.yml` at the release's commit. It has no Dolt, no node agent and
-no worker. `--core-image REF` takes a release (`v1.4.0`), a core commit
-whose CI images are still kept (a week), or a tag `T` of local images
-`qd-api:T` and `qd-web:T`. `--core-checkout DIR` builds both images from a
-checkout: heavy (the API is a Rust release build), it waits for no other
-compiler first.
+The core is `tools/verify/module-core.sh`'s, kept running: the real API
+with its migrations, CA, OIDC provider and machine certificates, the real
+web, PostgreSQL 16, Dolt 2.6.1 (the catalog, with the core's init scripts)
+and Traefik 3.6 with the core's `middlewares.yml` and `internal.yml` at the
+release's commit. It has no node agent and no worker. `--core-image REF`
+takes a release (`v1.4.0`), a core commit whose CI images are still kept (a
+week), or a tag `T` of local images `qd-api:T` and `qd-web:T`.
+`--core-checkout DIR` builds both images from a checkout: heavy (the API is
+a Rust release build); it waits for no other compiler first.
 
 A package is made as the module's release makes it (the same files, mode
-`u=rwX,go=rX`, owner 0, GNU tar: no pax global header) but from the working
-tree, committed or not. Images: the public ones at the digests the modules
-pin, pulled once; docs' and bi-superset's built from their Dockerfiles;
-orchestrator's (and engine-trino's) Rust binary built in a
-`rust:1.90-bookworm` container capped at 2 CPUs and 4 GiB
-(`QD_DEV_BUILD_MEMORY`), cached in the volumes `qd-dev-cargo` and
-`qd-dev-target-*`, then copied onto the release's distroless base; the lake
-adapter's from rustfs's CI artifact of the checkout's commit (built the
-same way when there is none).
+`u=rwX,go=rX`, owner 0, GNU tar: no pax global header, named
+`<version>.tar.gz`) but from the working tree, committed or not. Images:
+the public ones at the digests the modules pin, pulled once; docs' and
+bi-superset's built from their Dockerfiles; orchestrator's and
+engine-trino's Rust binaries built in a `rust:1.90-bookworm` container
+capped at 2 CPUs and 4 GiB (`QD_DEV_BUILD_MEMORY`), cached in the volumes
+`qd-dev-cargo` and `qd-dev-target-*`, then copied onto the release's
+distroless base; the lake adapter's from rustfs's CI artifact of the
+checkout's commit (built the same way when there is none).
 
-`reload MODULE` packages the module again (and rebuilds its own image;
-`--no-build` keeps it), then runs the update engine as `quality-data-agent
-update` does, with the platform's version one patch higher: drain, back
-up, put the package, provision, start, check. The lake machine answers the
-core's role backups as its node agent would (it dumps the volumes asked and
-reports their size and SHA-256), so the backup step passes.
+The other machines are joined as a person joins one (a join token, the
+join with the machine's own key, the approval) with an invented
+administrator, deleted right after: the installation has no administrator
+until you run `server admin-access`.
+
+`reload MODULE` packages the module again (and rebuilds its own image),
+then runs the update engine as `quality-data-agent update` does, the
+platform's version one patch higher: drain, back up (every database, every
+critical volume, and the lake's role volume, which the lake machine dumps
+as qd-node would), put the package, provision, start every module, check.
+It takes about 4 minutes (`reload docs`): the engine restarts and checks
+every module, not only the one changed.
 
 ## Hot reload of the core's web
 
@@ -74,75 +87,126 @@ For UI work (the frame, the icons, the menu), point `/` at Vite on this
 machine; the API and the modules stay behind the same Traefik:
 
 ```sh
-tools/dev/platform.sh web-dev on
-# then, in a core checkout (yours, or a worktree):
+tools/dev/platform.sh web-dev on   # prints the command below with this host's address
 cd apps/web && DEV_HMR_CLIENT_PORT=443 pnpm dev --host 172.17.0.1 --port 5174 --strictPort
-# open https://localhost/ ; when done:
-tools/dev/platform.sh web-dev off
+                                   # in a core checkout (yours, or a worktree); then open https://localhost/
+tools/dev/platform.sh web-dev off  # back to the release's web
 ```
 
-Vite listens on Docker's bridge gateway (`web-dev on` prints the address),
-which Traefik reaches as `host.docker.internal`; the hot-reload websocket
-goes through 443 (`DEV_HMR_CLIENT_PORT`). Port 5174 (`QD_DEV_VITE_PORT`)
-leaves 5173 to the core's own dev stack.
+Vite listens on Docker's bridge gateway, which Traefik reaches as
+`host.docker.internal`; the hot-reload websocket goes through 443
+(`DEV_HMR_CLIENT_PORT`). Port 5174 (`QD_DEV_VITE_PORT`) leaves 5173 to the
+core's own dev stack.
 
 ## Names, ports and memory
 
 - Containers, networks, volumes and images are `qd-dev-…` (`qd-dev/…` for
   images), except the Compose projects the agent names itself:
   `quality-data` (the core's PostgreSQL) and each module's (`observability`,
-  `docs`, …, with their volumes `observability_grafana-data`, …). `up`
-  refuses when one of those projects exists; the verification scripts that
-  source `module-core.sh` refuse while `qd-dev-…` containers exist, so a
-  verification never cleans the platform away. Networks: `qd-dev-edge`
-  (the modules' edge), `qd-dev-db`, `qd-dev-core-net`.
-- Ports, on 127.0.0.1 only: 443 and 80 (`QD_DEV_PORT`; any other port has
-  no 80), 8444 the internal entry point for the agent
-  (`QD_DEV_INTERNAL_PORT`), 8445 the lake's S3 (`QD_DEV_LAKE_PORT`). When
-  443 or 80 is taken `up` stops and names who holds it: the core's dev stack
-  (`data-quality`) is stopped with `cd ~/compose/calidad && task down`.
-  The script never stops another stack.
-- Memory: `up` checks `MemAvailable` first and refuses below the profile's
-  need (`QD_DEV_MIN_FREE_MB`: 3500 MiB by default, 7000 with Trino).
-  Measured: see *Run* below. `status` prints each container's use.
+  `docs`, …, with volumes such as `observability_grafana-data`). `up`
+  refuses when one of those projects exists; the verifications that source
+  `module-core.sh` refuse while `qd-dev-…` containers exist, so a
+  verification never cleans the platform away. Networks: `qd-dev-edge`,
+  `qd-dev-db`, `qd-dev-catalog`, `qd-dev-core-net`.
+- Ports: 127.0.0.1:443 and :80 (`QD_DEV_PORT`; any other port has no 80),
+  127.0.0.1:8444 the internal entry point for the agent
+  (`QD_DEV_INTERNAL_PORT`), 127.0.0.1:8445 the lake's S3
+  (`QD_DEV_LAKE_PORT`), and Traefik's 443 on Docker's bridge address
+  (172.17.0.1), which is the modules' `host-gateway`, never beyond this
+  host.
+- Memory: `up` checks `MemAvailable` first and refuses below 6000 MiB
+  (2500 with `--without-trino`; `QD_DEV_MIN_FREE_MB`). Trino runs at the
+  smallest tiers the modules expose: engine-trino `TRINO_TIER=xs` (heap at
+  most 6 GB) and the worker `s` (heap at most 10 GB; query-trino has no
+  smaller tier). Their compose passes no other knob (`TRINO_HEAP` is read
+  by the image but not passed), so the heaps cannot be capped lower
+  without changing the modules. Measured below.
 - State: `~/.local/state/qd-dev` (`QD_DEV_HOME`): the installation's root as
   the agent lays it out (root-owned parts), the CA, the packages, the
-  images used, the agent's log (`logs agent`). `down --purge` removes it.
+  images used, the logs (`logs agent`). `down --purge` removes it.
 - `up`, `reload` and the image builds wait while `rustc`, `cc1plus` or a
   `qs-verify-…` container runs (AGENTS.md: one build at a time).
 
 ## Stand-ins
 
-What a development machine changes, in the packages' copies only:
+What a development machine does differently, with the reason:
 
 - `data-quality-edge` and `data-quality-db` are `qd-dev-edge` and
-  `qd-dev-db` (a dev stack may hold the real names); orchestrator's metrics
-  volume is `qd-dev-metrics`.
-- `extra_hosts` sending the core's names to `host-gateway` are removed: the
-  host's 443 is only on 127.0.0.1 (or another stack's). The core's Traefik
-  has those names on `qd-dev-edge` (the web's domain and `qd-dev-master`,
-  the machines' name, passed by SNI to the internal entry point, as the
-  core's `internal-sni.yml`).
-- PostgreSQL has no TLS (`QD_DB_SSLMODE=disable` in those modules' `.env`).
-- The lake machine has no node agent: its name resolves to its gate on the
-  core's network, Loki and Mimir reach `qd-dev-lake:443` through
-  `qd-dev-lake-dns`, and `reload` answers its role backups.
-- The join needs a person's session: an invented administrator makes the
-  lake's join token and approves it, then is deleted, so the first
-  administrator is still yours (`server admin-access`).
+  `qd-dev-db` in the packages' copies (a dev stack may hold the real
+  names); orchestrator's metrics volume is `qd-dev-metrics`.
+- The web's name is `localhost`: inside a container that is the container
+  itself, so a module could not reach the OIDC issuer `https://localhost`.
+  Each module container gets a forwarder in its network namespace
+  (`qd-dev-loop-<container>`, about 16 MiB each), 127.0.0.1:443 to the
+  core's Traefik. Not for Trino's coordinator (it listens on 443) nor Alloy
+  (host network). `refresh` makes them again.
+- PostgreSQL and Dolt have no TLS (`QD_DB_SSLMODE=disable` in those
+  modules' `.env`).
+- No node agent: the lake machine's role runs from its package, its name
+  resolves to its gate on the core's network, Loki, Mimir and Trino reach
+  `qd-dev-lake:443` through `qd-dev-lake-dns`; the worker's role is placed
+  from the registry answer (an invented registry token), its published 443
+  left out, its name an alias on engine-trino's network; the role's secrets
+  `from: trino-cluster` are read from engine-trino's on the master (the
+  agent's service round would send them; `module_offline` does not run it).
+- The worker's `spill` volume is made for uid 1000 first, and
+  orchestrator's internal routes also get the caller's subject header, so
+  an update's drain is answered (both below).
+
+## Found while building it (not fixed here)
+
+- **orchestrator and the agent's internal router**: orchestrator reads the
+  caller in `X-Forwarded-Tls-Client-Cert-Info`; the agent's internal
+  router passes only `X-Forwarded-Tls-Client-Cert` (the PEM). The core's
+  drain of orchestrator is refused 401, so an update waits its 30 minutes
+  of drain and is postponed. The platform adds a router passing both
+  (`internal/dev.yml`).
+- **engine-trino's runner cannot register**: it calls orchestrator's
+  `/internal/engines/…` with its certificate alone; orchestrator wants a
+  module token too (`InternalCaller`): 401 "not a machine of this
+  installation" every 10 s.
+- **query-trino's `spill` volume**: Docker makes it owned by root and Trino
+  (uid 1000) refuses a spill path it cannot write: the worker restarts
+  forever.
+- **The agent's offline examples tell no role secrets** (the service round
+  does), so in this path a role's `from:` secrets reach no node.
 
 ## Not yet
 
-- Signing in to a module by OIDC with the domain `localhost`: inside a
-  container `localhost` is the container itself, so a module cannot reach
-  the issuer `https://localhost`. With `QD_DEV_DOMAIN=qd.localhost` (a
-  browser resolves any `*.localhost` to this machine) the modules reach it
-  on `qd-dev-edge`.
-- Alloy's pushes (host network, to `mimir.`/`loki.` on the host's 443),
-  and every `every_machine` service on the lake machine: no node agent.
-- `--with-trino`: written, not run yet; the `trino-worker` role of
-  query-trino has no machine.
+- OIDC sign-in into each module, by a person, was not exercised (the
+  forwarders make the issuer reachable; orchestrator reads the core with
+  its token).
+- Alloy's pushes from the host network, and the `every_machine` services on
+  the other machines (no node agent).
+- The pilot's own release path (signed index in S3, ECR, `install.sh`): the
+  agent and `qsdk` reach AWS only at its fixed endpoints (no endpoint
+  override) and through IAM Roles Anywhere, which Floci does not emulate.
 
 ## Run
 
-Not run yet.
+2026-12-01, WSL 2 (16 GB), Docker 29, Compose 5.1.3; core 1.4.0 (CI images
+of `1c32797`); the checkouts as they were: grafana `1c20202`, bi-superset
+`a6e8501`, docs `768a1f7`, lake-rustfs `e0db4a6`, orchestrator `935ebb9`,
+query-trino `99c0bf0`; agent examples at quality-sdk `47d56b8`. The core's
+own dev stack was down.
+
+- `up` (full stack): 2 min 47 s with the images built before (the first
+  run builds orchestrator's binary in about 3 min and engine-trino's in
+  1.5 min). `https://localhost/` and `/login` answer the core's web (200),
+  `/api/health` 200, `http://localhost/` redirects (301). Each module's
+  menu path reaches the module, not the web: `/docs/` 401 (forward auth,
+  no session), `/grafana/` 302 to Grafana's login, `/bi/` 302 to
+  Superset's welcome, `/orchestrator/` the orchestrator's own answer.
+  Every module healthy; the worker healthy, no discovery error in its log;
+  no administrator until `server admin-access`.
+- `reload docs`: updated (platform 1.0.0 to 1.0.1) in 247 s, the lake's
+  role volume dumped and reported by the lake machine; the routes answer
+  as before.
+- Memory, `docker stats` right after `up`: **2935 MiB** for the full stack
+  (Trino's coordinator 884, worker 585, Superset 385, Grafana 338,
+  PostgreSQL 112, the API 85, Mimir 75, the lake 72, Alloy 55, Loki 47,
+  the core's web and Traefik 43, Dolt 21, the forwarders about 180 in all,
+  the rest under 20 each); **1571 MiB** with `--without-trino` (measured on
+  an earlier run, without Dolt). Trino's JVMs grow with queries up to their
+  tiers' heaps.
+- Left running.

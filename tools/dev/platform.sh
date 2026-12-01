@@ -252,7 +252,8 @@ EOF
   chmod 0644 "$DEV/loop/loop.yml"
   local c m
   for c in $(docker ps -a --filter name=^qd-dev-loop- --format '{{.Names}}'); do # one whose module container is gone or was made again
-    [ "$(docker inspect -f '{{.State.Running}}' "$c" 2>/dev/null)" = true ] || docker rm -f "$c" >/dev/null 2>&1
+    [ "$(docker inspect -f '{{index .Config.Labels "qd-dev.joins"}}' "$c")" = \
+      "$(docker inspect -f '{{.Id}}' "${c#qd-dev-loop-}" 2>/dev/null)" ] || docker rm -f "$c" >/dev/null 2>&1
   done
   for m in $(installed_modules) "${1:-}"; do
     [ -n "$m" ] || continue
@@ -260,7 +261,8 @@ EOF
       case "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$c")" in host | container:*) continue ;; esac
       case "$c" in engine-trino-coordinator-*) continue ;; esac
       docker container inspect "qd-dev-loop-$c" >/dev/null 2>&1 && continue
-      docker run -d --name "qd-dev-loop-$c" --restart unless-stopped --network "container:$c" -v "$DEV/loop:/etc/loop:ro" "$PIN_TRAEFIK" \
+      docker run -d --name "qd-dev-loop-$c" --restart unless-stopped --network "container:$c" \
+        --label "qd-dev.joins=$(docker inspect -f '{{.Id}}' "$c")" -v "$DEV/loop:/etc/loop:ro" "$PIN_TRAEFIK" \
         --entrypoints.loop.address=127.0.0.1:"$PORT" --providers.file.directory=/etc/loop >/dev/null ||
         say "no forwarder for $c"
     done
@@ -340,6 +342,9 @@ fresh_up() {
   cat >"$R/var/lib/quality-data/updater/installed.json" <<EOF
 {"version": "1.0.0", "modules": {"quality-data": {"version": "$api", "images": {}}}, "order": ["quality-data"]}
 EOF
+  # Its files as the agent lays a module out (a backup packs them): the
+  # version's folder and `current` a link to it.
+  mv "$CORE/current" "$CORE/$api" && ln -s "$api" "$CORE/current"
   docker network create "$DBNET" >/dev/null && docker network connect --alias "$CN-postgres" "$DBNET" "$CN-postgres"
   docker volume create "$METRICS" >/dev/null
   say "joining the lake machine"
@@ -391,10 +396,10 @@ cmd_up() {
   wait_alone
   if [ -f "$STATE" ] && docker container inspect "$CN-api" >/dev/null 2>&1; then
     say "starting the platform made before (down --purge to make it again)"
-    check_memory "${QD_DEV_MIN_FREE_MB:-$([ "$(sed -n 's/^WITH_TRINO=//p' "$STATE")" = 1 ] && echo 7000 || echo 2500)}"
+    check_memory "${QD_DEV_MIN_FREE_MB:-$([ "$(sed -n 's/^WITH_TRINO=//p' "$STATE")" = 1 ] && echo 6000 || echo 2500)}"
     start_all
   else
-    check_memory "${QD_DEV_MIN_FREE_MB:-$([ "$WITH_TRINO" = 1 ] && echo 7000 || echo 2500)}"
+    check_memory "${QD_DEV_MIN_FREE_MB:-$([ "$WITH_TRINO" = 1 ] && echo 6000 || echo 2500)}"
     check_ports "${WEB_PORTS[@]}" "$IPORT" "$LAKE_PORT"
     fresh_up
   fi

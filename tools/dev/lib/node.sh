@@ -87,6 +87,7 @@ node_place() {
   if [ "$(jq '.secrets | length' <<<"$m")" = 0 ] && [ -n "${SECRETS_FROM:-}" ]; then
     for f in $(yq -r '.topology.roles[].secrets[]?.name' "$d/module.yaml" 2>/dev/null ||
       yq -r '.topology.roles[].secrets[]?.name' "$DEV/packages/$module/module.yaml"); do
+      # shellcheck disable=SC2024 # read as root, written as this user (chowned below)
       sudo -n cat "$R/opt/quality-data/$SECRETS_FROM/secrets/$f" >"$d/secrets/$f"
     done
   fi
