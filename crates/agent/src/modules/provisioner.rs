@@ -206,7 +206,11 @@ impl Provision for Provisioner {
                 return Ok(Some(values));
             }
             if i == 0 {
-                tracing::info!("waiting for a lake machine to be approved");
+                tracing::info!(
+                    "waiting for a lake machine to be approved (up to {} minutes): join a lake \
+                     machine in Settings → Execution and approve it; this goes on by itself",
+                    (LAKE_WAIT_EVERY * LAKE_WAIT_TIMES).as_secs() / 60
+                );
             }
             std::thread::sleep(LAKE_WAIT_EVERY);
         }

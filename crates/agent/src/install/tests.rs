@@ -129,6 +129,12 @@ impl Installer for Fake {
     fn tell_modules(&self) -> Result<(), CallError> {
         self.api_call("tell_modules", "")
     }
+    fn tell_modules_early(&self) {
+        let _ = self.call("early_tell", "");
+    }
+    fn hand_registry_token(&self) {
+        let _ = self.call("token_handed", "");
+    }
     fn wait(&self, d: Duration) {
         let _ = self.call("wait", &d.as_secs().to_string());
     }
@@ -168,6 +174,10 @@ const PREPARE: [&str; 9] = [
     "put_version 1.0.0 quality-data,docs,reports",
 ];
 
+/// The provision step: quality-data told the modules and handed the
+/// registry's token before any module is provisioned.
+const PROVISION: [&str; 3] = ["early_tell ", "token_handed ", "provision "];
+
 /// Run it again past the stop after prepare, as the installer does.
 fn past_prepared(fake: &Fake, files: &Files) -> Result<Done, String> {
     match install(fake, files, None) {
@@ -204,6 +214,8 @@ fn a_fresh_install_stops_after_prepare_then_goes_to_the_end() {
         fake.calls(),
         [
             "start ",
+            "early_tell ",
+            "token_handed ",
             "provision ",
             "healthy 1.0.0",
             "tell_modules ",
@@ -244,6 +256,8 @@ fn without_the_internal_certificate_it_stops_after_the_start_and_resumes() {
     assert_eq!(
         fake.calls(),
         [
+            "early_tell ",
+            "token_handed ",
             "provision ",
             "healthy 1.0.0",
             "tell_modules ",
@@ -262,7 +276,7 @@ fn a_failure_or_a_crash_at_any_step_says_where_and_a_second_run_resumes_there() 
         ("put_package", "prepare", &PREPARE),
         ("put_version", "prepare", &PREPARE),
         ("start", "start", &["start "]),
-        ("provision", "provision", &["provision "]),
+        ("provision", "provision", &PROVISION),
         ("healthy", "verify", &["healthy 1.0.0"]),
         ("tell_modules", "verify", &["healthy 1.0.0"]),
         ("report", "", &[]),
@@ -425,7 +439,13 @@ fn a_wrong_answer_fails_at_once() {
     assert!(err.contains("2.0.0 answers, not 1.0.0"), "{err}");
     assert_eq!(
         fake.calls(),
-        ["provision ", "healthy 1.0.0", "report_failed 1.0.0"]
+        [
+            "early_tell ",
+            "token_handed ",
+            "provision ",
+            "healthy 1.0.0",
+            "report_failed 1.0.0"
+        ]
     );
     std::fs::remove_dir_all(dir).unwrap();
     // Nor an HTTP error answer (or any failure that is not "no answer").
@@ -434,5 +454,27 @@ fn a_wrong_answer_fails_at_once() {
     let err = install(&fake, &files, None).unwrap_err();
     assert!(err.contains("tell_modules failed"), "{err}");
     assert!(!fake.calls().iter().any(|c| c.starts_with("wait")));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn the_modules_are_told_and_the_token_handed_before_provisioning() {
+    // A module that waits for a lake machine needs the modules' roles told
+    // (a lake machine can be joined only then) and the token handed (the
+    // joined machine pulls with it) before it waits, not after the install.
+    let (fake, files, dir) = at_verify("early");
+    fake.no_answer.set(Some(("provision", u32::MAX)));
+    let err = install(&fake, &files, None).unwrap_err();
+    assert!(err.contains("stopped at provision"), "{err}");
+    let calls = fake.calls();
+    assert_eq!(calls[..3], PROVISION, "{calls:?}");
+    assert!(!calls[3..].iter().any(|c| c.starts_with("early_tell")));
+    // Run again (as the error says), it tells them again first: idempotent.
+    fake.no_answer.set(None);
+    assert!(matches!(
+        install(&fake, &files, None),
+        Ok(Done::Installed { .. })
+    ));
+    assert_eq!(fake.calls()[..3], PROVISION);
     std::fs::remove_dir_all(dir).unwrap();
 }
