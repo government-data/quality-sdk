@@ -41,6 +41,7 @@ WORKER=qd-dev-trino-1
 R="$DEV/root"
 CORE="$R/opt/quality-data/quality-data"
 DBNET=qd-dev-db
+GW="$(docker network inspect bridge -f '{{(index .IPAM.Config 0).Gateway}}')" # host-gateway
 METRICS=qd-dev-metrics
 PGVOL=qd-dev-core-pgdata
 BIN="$DEV/bin"
@@ -146,19 +147,20 @@ core_settings() {
   CORE_API_ARGS=(-e "LAKE_ADMIN_URL=https://admin.$LAKE:9000" -e "LAKE_ENDPOINT=https://$LAKE:9000"
     -e LAKE_CLIENT_CERT_FILE=/run/qd-app/machine.pem -e LAKE_CA_FILE=/run/qd-app/ca.crt -v "$DEV/app:/run/qd-app:ro")
   CORE_ENTRYPOINTS="  lakegate: { address: \":9446\", forwardedHeaders: { insecure: true } }"
-  CORE_TRAEFIK_ARGS=(--add-host host.docker.internal:host-gateway)
+  # The modules reach the master as in an installation: its names are
+  # host-gateway (extra_hosts), this host's address on Docker's bridge,
+  # where Traefik is published too (not beyond this host).
+  CORE_TRAEFIK_ARGS=(--add-host host.docker.internal:host-gateway -p "$GW:$PORT:$PORT")
+  [ "$PORT" = 443 ] || CORE_TRAEFIK_ARGS+=(-p "$GW:443:$PORT")
   CORE_EDGE_ALIASES=("$INTERNAL_DOMAIN")
   if [ "$PORT" = 443 ]; then
     CORE_ENTRYPOINTS+=$'\n'"  web: { address: \":80\", http: { redirections: { entryPoint: { to: websecure, scheme: https } } } }"
     CORE_TRAEFIK_ARGS+=(-p 127.0.0.1:80:80)
-  else # the modules reach the core's name on 443, as in an installation
-    CORE_ENTRYPOINTS+=$'\n'"  core443: { address: \":443\" }"
   fi
 }
 
 core_dev_routes() { # the core's name by SNI to the internal entry point, as internal-sni.yml
   local eps="[websecure]"
-  [ "$PORT" = 443 ] || eps="[websecure, core443]"
   cat >"$CORE/internal/dev.yml" <<EOF
 tcp:
   routers:
@@ -210,26 +212,31 @@ web_cert() {
 # With the domain `localhost` (the default), the OIDC issuer is
 # https://localhost: inside a container that is the container itself. Each
 # module container on qd-dev-edge gets a forwarder in its own network
-# namespace, 127.0.0.1:443 to the core's Traefik (TLS passed through), so
-# the module reaches the issuer as a browser does. Not where a service
-# listens on 443 itself (Trino), nor on the host's network (Alloy: the
-# host's 127.0.0.1:443 is the core's Traefik already). Made again after
-# anything recreates or restarts a module's containers.
+# namespace, 127.0.0.1:443 to the core's Traefik on host-gateway (TLS
+# passed through), so the module reaches the issuer as a browser does. Not
+# where a service listens on 443 itself (Trino), nor on the host's network
+# (Alloy: the host's 127.0.0.1:443 is the core's Traefik already). Made
+# again after anything recreates or restarts a module's containers.
 loopbacks() {
   [ "$DOMAIN" = localhost ] || return 0
   mkdir -p "$DEV/loop" && chmod 0755 "$DEV/loop"
   cat >"$DEV/loop/loop.yml" <<EOF
 tcp:
   routers: { web: { entryPoints: [loop], rule: "HostSNI(\`*\`)", service: web, tls: { passthrough: true } } }
-  services: { web: { loadBalancer: { servers: [{ address: "$CN-traefik:$PORT" }] } } }
+  services: { web: { loadBalancer: { servers: [{ address: "$GW:$PORT" }] } } }
 EOF
   chmod 0644 "$DEV/loop/loop.yml"
-  docker ps -aq --filter name=^qd-dev-loop- | xargs -r docker rm -f >/dev/null 2>&1
   local c m
-  for m in $(installed_modules); do
-    for c in $(docker ps --filter "label=com.docker.compose.project=$m" --filter network="$EDGE" --format '{{.Names}}'); do
+  for c in $(docker ps -a --filter name=^qd-dev-loop- --format '{{.Names}}'); do # one whose module container is gone or was made again
+    [ "$(docker inspect -f '{{.State.Running}}' "$c" 2>/dev/null)" = true ] || docker rm -f "$c" >/dev/null 2>&1
+  done
+  for m in $(installed_modules) "${1:-}"; do
+    [ -n "$m" ] || continue
+    for c in $(docker ps --filter "label=com.docker.compose.project=$m" --format '{{.Names}}'); do
+      case "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$c")" in host | container:*) continue ;; esac
       case "$c" in engine-trino-coordinator-*) continue ;; esac
-      docker run -d --name "qd-dev-loop-$c" --network "container:$c" -v "$DEV/loop:/etc/loop:ro" "$PIN_TRAEFIK" \
+      docker container inspect "qd-dev-loop-$c" >/dev/null 2>&1 && continue
+      docker run -d --name "qd-dev-loop-$c" --restart unless-stopped --network "container:$c" -v "$DEV/loop:/etc/loop:ro" "$PIN_TRAEFIK" \
         --entrypoints.loop.address=127.0.0.1:"$PORT" --providers.file.directory=/etc/loop >/dev/null ||
         say "no forwarder for $c"
     done
@@ -251,17 +258,18 @@ module_env() { # MODULE: what a development machine adds to its .env before the 
 
 add_module() { # MODULE
   local m=$1 pkg imgs=()
-  pkg="$DEV/packages/$m.tar.gz"
+  pkg="$(echo "$DEV/packages/out/$m"/*.tar.gz)"
   mapfile -t imgs <"$DEV/images/$m"
   module_env "$m"
   say "adding $m"
   if [ "$m" = observability ] || [ "$m" = engine-trino ]; then # its networks get the lake's name (LAKE_FWD)
     agent add "$m" "$pkg" "${imgs[@]}" &
     local pid=$! net
-    for _ in $(seq 1500); do
+    for i in $(seq 1500); do
       for net in $(docker network ls -q --filter "label=com.docker.compose.project=$m"); do
         docker network connect --alias "$LAKE" "$net" "$LAKE_FWD" >/dev/null 2>&1
       done
+      [ $((i % 25)) = 0 ] && loopbacks "$m" # its services may sign in while it starts
       kill -0 "$pid" 2>/dev/null || break
       sleep 0.2
     done
@@ -491,6 +499,7 @@ case "${1:-}" in
   status) cmd_status ;;
   logs) shift; cmd_logs "$@" ;;
   web-dev) shift; cmd_web_dev "$@" ;;
+  refresh) lake_fwd; loopbacks "${2:-}"; say "forwarders made again" ;; # after a module's containers were made again by hand
   down) shift; cmd_down "$@" ;;
   *) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

@@ -12,10 +12,6 @@
 #
 #   data-quality-edge, data-quality-db   qd-dev-edge, qd-dev-db (a development
 #                                        stack may hold the real names)
-#   extra_hosts …:host-gateway           removed: the host's 443 may be
-#                                        another stack's; the core's Traefik
-#                                        answers the core's names on
-#                                        qd-dev-edge instead
 #
 # Images: public ones by the digest the module pins (pulled once), the
 # module's own built from the checkout (a Rust binary built in a container
@@ -76,10 +72,12 @@ module_spec() {
   esac
 }
 
-# package NAME: the package from the working tree, into $DEV/packages; prints its path.
+# package NAME: the package from the working tree, into
+# $DEV/packages/out/NAME/<version>.tar.gz (the agent names a version's
+# folder after the package's file); prints its path.
 package() {
   module_spec "$1" || return 1
-  local stage="$DEV/packages/$1" src="$M_REPO/$M_DIR" out="$DEV/packages/$1.tar.gz"
+  local stage="$DEV/packages/$1" src="$M_REPO/$M_DIR" out version
   [ -f "$src/module.yaml" ] || { echo "no $src/module.yaml" >&2; return 1; }
   rm -rf -- "${stage:?}" && mkdir -p "$stage"
   (cd "$src" && git ls-files -co --exclude-standard -z -- "${M_FILES[@]}") |
@@ -90,24 +88,10 @@ package() {
     [ -f "$f" ] || continue
     sed -i -e 's/\bdata-quality-edge\b/qd-dev-edge/g' -e 's/\bdata-quality-db\b/qd-dev-db/g' "$f"
   done
-  python3 -I - "$stage/compose.yml" <<'EOF'
-import sys
-# Drop the core's names sent to host-gateway (extra_hosts items, or a
-# one-line extra_hosts), and an extra_hosts left with no item.
-path = sys.argv[1]
-core = lambda s: "host-gateway" in s and ("QD_CORE_NAME" in s or "QD_OIDC_HOST" in s)
-lines = [l for l in open(path).read().split("\n")
-         if not (core(l) and (l.strip().startswith("- ") or l.strip().startswith("extra_hosts:")))]
-out = []
-for i, line in enumerate(lines):
-    if line.strip() == "extra_hosts:":
-        nxt = next((l for l in lines[i + 1:] if l.strip()), "")
-        if not nxt.lstrip().startswith("- "):
-            continue
-    out.append(line)
-open(path, "w").write("\n".join(out))
-EOF
   chmod -R u=rwX,go=rX "$stage"
+  version="$(sed -n 's/^version: *\([^ #]*\).*$/\1/p' "$stage/module.yaml")"
+  out="$DEV/packages/out/$1/$version.tar.gz"
+  rm -rf -- "$DEV/packages/out/$1" && mkdir -p "$DEV/packages/out/$1"
   tar -C "$stage" --sort=name --owner=0 --group=0 --numeric-owner --format=gnu -cf - . | gzip -n >"$out"
   echo "$out"
 }
