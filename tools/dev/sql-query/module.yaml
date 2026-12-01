@@ -1,0 +1,13 @@
+# A stand-in provider of sql-query for the dev platform without Trino
+# (tools/dev/platform.sh): bi-superset requires one. It runs nothing that
+# answers; with `platform.sh up --with-trino` engine-trino provides it.
+name: qd-dev-sql
+version: 1.0.0
+provides:
+  capabilities:
+    - name: sql-query
+      version: 1
+      protocols: [trino-client-protocol, mtls-internal]
+      properties: { token-audience: trino, endpoint: "https://trino.{core}" }
+health:
+  services: [coordinator]

@@ -1,0 +1,406 @@
+#!/usr/bin/env bash
+# A local development platform that stays up: the core, PostgreSQL, a lake
+# machine and every module from the checkouts beside this repository,
+# installed and updated by the agent's own code (the examples
+# module_offline and update_offline: the signed index replaced by local
+# packages and images). No AWS, no ECR, no account. See tools/dev/README.md.
+#
+#   tools/dev/platform.sh up [--with-trino] [--core-image REF | --core-checkout DIR]
+#   tools/dev/platform.sh reload MODULE [--no-build]
+#   tools/dev/platform.sh status | logs MODULE|core|lake [ARGS] | web-dev on|off
+#   tools/dev/platform.sh down [--purge]
+#
+# Names: containers, networks and volumes qd-dev-…, except the Compose
+# projects the agent names itself: quality-data (the core's PostgreSQL)
+# and each module's own (observability, docs, …). Ports, on 127.0.0.1:
+# QD_DEV_PORT (443, and 80 beside it), QD_DEV_INTERNAL_PORT (8444),
+# QD_DEV_LAKE_PORT (8445). State: QD_DEV_HOME (~/.local/state/qd-dev).
+
+set -uo pipefail
+
+HERE="$(cd "$(dirname "$0")" && pwd)"
+SDK="$(cd "$HERE/../.." && pwd)"
+SRC="${QD_DEV_SOURCES:-$(cd "$SDK/.." && pwd)}"
+DEV="${QD_DEV_HOME:-${XDG_STATE_HOME:-$HOME/.local/state}/qd-dev}"
+export QS_VERIFY_PORT="${QD_DEV_PORT:-443}" QS_VERIFY_INTERNAL_PORT="${QD_DEV_INTERNAL_PORT:-8444}"
+export QS_VERIFY_DOMAIN="${QD_DEV_DOMAIN:-localhost}" QS_VERIFY_INTERNAL_DOMAIN=qd-dev-master
+export QS_VERIFY_CORE_NAME=qd-dev-core QS_VERIFY_EDGE=qd-dev-edge QD_DEV_PLATFORM=1 CORE_APP_MACHINE=1
+LAKE_PORT="${QD_DEV_LAKE_PORT:-8445}"
+VITE_PORT="${QD_DEV_VITE_PORT:-5174}"
+WORK="$DEV"
+# shellcheck source=tools/verify/module-core.sh
+. "$SDK/tools/verify/module-core.sh"
+# shellcheck source=tools/dev/lib/modules.sh
+. "$HERE/lib/modules.sh"
+# shellcheck source=tools/dev/lib/lake.sh
+. "$HERE/lib/lake.sh"
+R="$DEV/root"
+CORE="$R/opt/quality-data/quality-data"
+DBNET=qd-dev-db
+METRICS=qd-dev-metrics
+PGVOL=qd-dev-core-pgdata
+BIN="$DEV/bin"
+STATE="$DEV/platform.env"
+ADMIN_EMAIL=qd-dev-setup@example.test
+ADMIN_PASSWORD="Qd-Dev-$(openssl rand -hex 12)-Pw1"
+
+say() { printf '%s\n' "$*"; }
+die() { printf 'error: %s\n' "$*" >&2; exit 1; }
+installed_modules() { sudo -n jq -r '.modules | keys[] | select(. != "quality-data")' "$R/var/lib/quality-data/updater/installed.json" 2>/dev/null; }
+# shellcheck disable=SC2024 # the log is this user's, written by this shell
+agent() { sudo -n "$BIN/module_offline" --root "$R" --api "$API_URL" --connect "127.0.0.1:$IPORT" "$@" >>"$DEV/logs/agent" 2>&1; }
+
+# --- checks before anything starts -------------------------------------------
+wait_alone() { # no build and no verification on the machine (AGENTS.md)
+  local why
+  while :; do
+    why=""
+    pgrep -x rustc >/dev/null && why="rustc runs"
+    pgrep -x cc1plus >/dev/null && why="cc1plus runs"
+    [ -n "$(docker ps -q --filter name=qs-verify-)" ] && why="a verification (qs-verify-…) runs"
+    [ -z "$why" ] && return
+    say "waiting: $why"
+    sleep 60
+  done
+}
+
+check_ports() { # PORTS...: free, or say who holds them
+  local p who project
+  for p in "$@"; do
+    ss -Hltn "sport = :$p" | grep -q . || continue
+    who="$(docker ps --format '{{.Names}} {{.Label "com.docker.compose.project"}} {{.Ports}}' | grep -E ":$p->" | head -1)"
+    project="$(cut -d' ' -f2 <<<"$who")"
+    if [ "$project" = data-quality ]; then
+      die "port $p is held by the Compose project data-quality (the core's dev stack, $(cut -d' ' -f1 <<<"$who")).
+Stop it first: cd ~/compose/calidad && task down    (this script never stops another stack)"
+    elif [ -n "$who" ]; then
+      die "port $p is held by the container $(cut -d' ' -f1 <<<"$who") (project ${project:-none}): stop it first"
+    fi
+    die "port $p is in use by a process of this machine: free it, or set QD_DEV_PORT / QD_DEV_INTERNAL_PORT / QD_DEV_LAKE_PORT"
+  done
+}
+
+check_memory() { # what the profile needs must be available beside what runs now
+  local need=$1 avail
+  avail="$(awk '/^MemAvailable:/ { print int($2 / 1024) }' /proc/meminfo)"
+  [ "$avail" -ge "$need" ] || die "${avail} MiB available, this profile needs about ${need} MiB (QD_DEV_MIN_FREE_MB).
+Stop something first (the user's stack with Trino holds several GiB); nothing was started"
+  say "memory: ${avail} MiB available, the profile needs about ${need} MiB"
+}
+
+WEB_PORTS=("$PORT")
+[ "$PORT" = 443 ] && WEB_PORTS=(80 443)
+
+# --- the core's images --------------------------------------------------------
+ci_images() { # SHA: core's CI artifacts image-api and image-web of that commit, loaded
+  local sha=$1 run
+  for run in $(gh api "repos/government-data/core/actions/runs?head_sha=$sha&per_page=30" --jq '.workflow_runs[].id'); do
+    rm -rf "$DEV/build/core" && mkdir -p "$DEV/build/core"
+    gh run download "$run" -R government-data/core -n image-api -n image-web -D "$DEV/build/core" >/dev/null 2>&1 || continue
+    for f in "$DEV"/build/core/*/*.tar; do docker load -i "$f" >/dev/null || return 1; done
+    rm -rf "$DEV/build/core"
+    return 0
+  done
+  return 1
+}
+
+core_images() { # [--core-image REF | --core-checkout DIR]: QD_API_IMAGE, CORE_WEB_IMAGE, CORE_FILES_REF
+  if [ -n "${CORE_CHECKOUT:-}" ]; then
+    wait_for_builds
+    say "building the core's API and web from $CORE_CHECKOUT (heavy: minutes, and the API is a Rust build)"
+    local v
+    v="$(tr -d '[:space:]' <"$CORE_CHECKOUT/version.txt")"
+    for i in api web; do
+      nice -n 19 docker build -q -f "$CORE_CHECKOUT/infra/docker/$i.Dockerfile" -t "qd-dev/core-$i:local" \
+        --build-arg "APP_VERSION=$v" "$CORE_CHECKOUT" >/dev/null || die "the core's $i image did not build"
+    done
+    QD_API_IMAGE=qd-dev/core-api:local CORE_WEB_IMAGE=qd-dev/core-web:local CORE_FILES_REF=main
+    return
+  fi
+  local ref="${CORE_IMAGE:-latest}" sha
+  if docker image inspect "qd-api:$ref" "qd-web:$ref" >/dev/null 2>&1; then
+    QD_API_IMAGE="qd-api:$ref" CORE_WEB_IMAGE="qd-web:$ref" CORE_FILES_REF=main
+    [[ "$ref" =~ ^[0-9a-f]{40}$ ]] && CORE_FILES_REF=$ref
+    return
+  fi
+  if [ "$ref" = latest ]; then
+    ref="$(gh api repos/government-data/core/tags --jq '.[].name' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)"
+    [ -n "$ref" ] || die "no release tag of government-data/core found"
+  fi
+  [[ "$ref" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+$ ]] && ref="v${ref#v}"
+  sha="$(gh api "repos/government-data/core/commits/$ref" --jq .sha)" || die "no core commit $ref"
+  if ! docker image inspect "qd-api:$sha" "qd-web:$sha" >/dev/null 2>&1; then
+    say "downloading the core's images of $ref ($sha) from its CI"
+    ci_images "$sha" || die "no CI images of core $ref (kept a week): use --core-image TAG of local qd-api:TAG and qd-web:TAG, or --core-checkout DIR"
+  fi
+  QD_API_IMAGE="qd-api:$sha" CORE_WEB_IMAGE="qd-web:$sha" CORE_FILES_REF=$sha
+}
+
+# --- the core's settings for module-core.sh -------------------------------------
+core_settings() {
+  CORE_RESTART=unless-stopped CORE_PG_VOLUME=$PGVOL CORE_CERT_DAYS=825
+  CORE_API_ARGS=(-e "LAKE_ADMIN_URL=https://admin.$LAKE:9000" -e "LAKE_ENDPOINT=https://$LAKE:9000"
+    -e LAKE_CLIENT_CERT_FILE=/run/qd-app/machine.pem -v "$DEV/app:/run/qd-app:ro")
+  CORE_ENTRYPOINTS="  lakegate: { address: \":9446\", forwardedHeaders: { insecure: true } }"
+  CORE_TRAEFIK_ARGS=(--add-host host.docker.internal:host-gateway)
+  CORE_EDGE_ALIASES=("$INTERNAL_DOMAIN")
+  if [ "$PORT" = 443 ]; then
+    CORE_ENTRYPOINTS+=$'\n'"  web: { address: \":80\", http: { redirections: { entryPoint: { to: websecure, scheme: https } } } }"
+    CORE_TRAEFIK_ARGS+=(-p 127.0.0.1:80:80)
+  else # the modules reach the core's name on 443, as in an installation
+    CORE_ENTRYPOINTS+=$'\n'"  core443: { address: \":443\" }"
+  fi
+}
+
+core_dev_routes() { # the core's name by SNI to the internal entry point, as internal-sni.yml
+  local eps="[websecure]"
+  [ "$PORT" = 443 ] || eps="[websecure, core443]"
+  cat >"$CORE/internal/dev.yml" <<EOF
+tcp:
+  routers:
+    qd-dev-internal:
+      rule: "HostSNI(\`$INTERNAL_DOMAIN\`)"
+      entryPoints: $eps
+      tls: { passthrough: true }
+      service: qd-dev-internal
+  services:
+    qd-dev-internal: { loadBalancer: { servers: [{ address: "127.0.0.1:$IPORT" }] } }
+EOF
+}
+
+# --- up -------------------------------------------------------------------------
+module_env() { # MODULE: what a development machine adds to its .env before the agent's lines
+  local d="$R/opt/quality-data/$1"
+  mkdir -p "$d"
+  case "$1" in
+    bi-superset) printf 'QD_DB_SSLMODE=disable\nQD_WEB_CA_FILE=%s\n' "$DEV/traefik/web.crt" >>"$d/.env" ;;
+    orchestrator) printf 'QD_DB_SSLMODE=disable\nQD_METRICS_VOLUME=%s\n' "$METRICS" >>"$d/.env" ;;
+  esac
+}
+
+add_module() { # MODULE
+  local m=$1 pkg imgs=()
+  pkg="$DEV/packages/$m.tar.gz"
+  mapfile -t imgs <"$DEV/images/$m"
+  module_env "$m"
+  say "adding $m"
+  if [ "$m" = observability ]; then # its network gets the lake's name (LAKE_FWD) once made
+    agent add "$m" "$pkg" "${imgs[@]}" &
+    local pid=$!
+    for _ in $(seq 900); do
+      docker network inspect "${m}_$m" >/dev/null 2>&1 && { docker network connect --alias "$LAKE" "${m}_$m" "$LAKE_FWD"; break; }
+      kill -0 "$pid" 2>/dev/null || break
+      sleep 0.2
+    done
+    wait "$pid"
+  else
+    agent add "$m" "$pkg" "${imgs[@]}"
+  fi || { say "$m was not added: $(tail -3 "$DEV/logs/agent")"; return 1; }
+}
+
+fresh_up() {
+  [ -x "${EXAMPLES:=${QD_DEV_EXAMPLES:-${CARGO_TARGET_DIR:-$SDK/target}/debug/examples}}/module_offline" ] &&
+    [ -x "$EXAMPLES/update_offline" ] ||
+    die "build the agent's examples first: cargo build -j 2 -p agent --example module_offline --example update_offline"
+  local m
+  for m in $(modules_of "$WITH_TRINO") quality-data "$LAKEP"; do
+    [ -z "$(docker ps -aq --filter "label=com.docker.compose.project=$m")" ] || die "a Compose project $m exists: not touching it"
+  done
+  docker network inspect "$DBNET" >/dev/null 2>&1 && die "the network $DBNET exists"
+  mkdir -p "$DEV/logs" "$BIN" "$DEV/packages"
+  cp "$EXAMPLES/module_offline" "$EXAMPLES/update_offline" "$BIN/"
+  core_images
+  say "core: $QD_API_IMAGE, $CORE_WEB_IMAGE"
+  for m in $(modules_of "$WITH_TRINO"); do # every package and image first: nothing runs while they build
+    package "$m" >/dev/null || die "the package of $m"
+    images "$m" --build >/dev/null || die "the images of $m"
+  done
+  printf 'QD_API_IMAGE=%s\nCORE_WEB_IMAGE=%s\nCORE_FILES_REF=%s\nWITH_TRINO=%s\n' \
+    "$QD_API_IMAGE" "$CORE_WEB_IMAGE" "$CORE_FILES_REF" "$WITH_TRINO" >"$STATE"
+  core_settings
+  core_preflight || die "the core's names or ports are taken"
+  say "starting the core"
+  core_up || die "the core did not start"
+  core_dev_routes
+  printf 'APP_DOMAIN=%s\nINTERNAL_DOMAIN=%s\nQD_MACHINE_DIR=%s\nQD_TLS_MODE=file\n' \
+    "$DOMAIN" "$INTERNAL_DOMAIN" "$DEV/app" >>"$CORE/.env"
+  local api
+  api="$(core_agent_call GET /updater/v1/version | jq -r .version)"
+  cat >"$R/var/lib/quality-data/updater/installed.json" <<EOF
+{"version": "1.0.0", "modules": {"quality-data": {"version": "$api", "images": {}}}, "order": ["quality-data"]}
+EOF
+  docker network create "$DBNET" >/dev/null && docker network connect --alias "$CN-postgres" "$DBNET" "$CN-postgres"
+  docker volume create "$METRICS" >/dev/null
+  say "joining the lake machine"
+  lake_join || die "the lake machine did not join"
+  core_sql "delete from admin_users where email = '$ADMIN_EMAIL'" >/dev/null # the person makes the first administrator
+  lake_up "$DEV/packages/lake-rustfs" "$DEV/images/lake-rustfs" || die "the lake machine's role did not start"
+  for m in $(modules_of "$WITH_TRINO"); do add_module "$m" || die "stopped at $m (the rest is up: status, logs $m)"; done
+}
+
+start_all() { # a platform made before: start what down stopped
+  check_ports "${WEB_PORTS[@]}" "$IPORT" "$LAKE_PORT"
+  docker start "$CN-postgres" >/dev/null
+  for _ in $(seq 60); do
+    [ "$(docker inspect -f '{{.State.Health.Status}}' "$CN-postgres")" = healthy ] && break
+    sleep 1
+  done
+  docker start "$CN-api" "$CN-web" "$CN-traefik" >/dev/null
+  lake_compose start >/dev/null 2>&1
+  lake_fwd
+  docker start "$LAKE_FWD" >/dev/null
+  local m
+  for m in $(installed_modules); do docker compose -p "$m" start >/dev/null 2>&1 || say "$m did not start: logs $m"; done
+}
+
+cmd_up() {
+  WITH_TRINO=0 CORE_IMAGE="" CORE_CHECKOUT=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --with-trino) WITH_TRINO=1 ;;
+      --core-image) CORE_IMAGE="${2:?}"; shift ;;
+      --core-checkout) CORE_CHECKOUT="$(cd "${2:?}" && pwd)"; shift ;;
+      *) die "up: unknown option $1" ;;
+    esac
+    shift
+  done
+  sudo -n true || die "sudo without a password is needed: the agent runs as root"
+  wait_alone
+  if [ -f "$STATE" ] && docker container inspect "$CN-api" >/dev/null 2>&1; then
+    say "starting the platform made before (down --purge to make it again)"
+    check_memory "${QD_DEV_MIN_FREE_MB:-$([ "$(sed -n 's/^WITH_TRINO=//p' "$STATE")" = 1 ] && echo 7000 || echo 3500)}"
+    start_all
+  else
+    check_memory "${QD_DEV_MIN_FREE_MB:-$([ "$WITH_TRINO" = 1 ] && echo 7000 || echo 3500)}"
+    check_ports "${WEB_PORTS[@]}" "$IPORT" "$LAKE_PORT"
+    fresh_up
+  fi
+  summary
+}
+
+summary() {
+  local url="https://$DOMAIN"
+  [ "$PORT" = 443 ] || url="$url:$PORT"
+  say ""
+  say "The platform is up: $url  (self-signed certificate: $DEV/traefik/web.crt)"
+  say "The first administrator: run this yourself, it prints a one-time link (nothing here keeps it):"
+  say "  docker exec $CN-api /usr/local/bin/server admin-access --email you@example.com"
+  say "Then: tools/dev/platform.sh status | reload MODULE | logs MODULE | down"
+}
+
+# --- reload -----------------------------------------------------------------------
+cmd_reload() {
+  local m=${1:?reload MODULE} build=--build pkg next imgs=() pid start rc
+  [ "${2:-}" = --no-build ] && build=""
+  [ -f "$STATE" ] || die "no platform: up first"
+  installed_modules | grep -qx "$m" || die "$m is not installed (installed: $(installed_modules | tr '\n' ' '))"
+  start=$SECONDS
+  wait_for_builds
+  pkg="$(package "$m")" || die "the package of $m"
+  images "$m" $build >/dev/null || die "the images of $m"
+  mapfile -t imgs <"$DEV/images/$m"
+  next="$(sudo -n jq -r .version "$R/var/lib/quality-data/updater/installed.json" | awk -F. '{ printf "%d.%d.%d", $1, $2, $3 + 1 }')"
+  say "updating $m (platform $next) by the agent's update engine"
+  # shellcheck disable=SC2024 # the log is this user's
+  sudo -n "$BIN/update_offline" --root "$R" --api "$API_URL" --connect "127.0.0.1:$IPORT" --helper "$PIN_BUSYBOX" \
+    "$next" "$pkg" "${imgs[@]}" >>"$DEV/logs/agent" 2>&1 &
+  pid=$!
+  while kill -0 "$pid" 2>/dev/null; do lake_role_backups; sleep 3; done # the lake machine's part
+  wait "$pid"
+  rc=$?
+  [ "$rc" = 0 ] || die "the update failed: $(tail -3 "$DEV/logs/agent")"
+  if [ "$m" = lake-rustfs ]; then # the lake machine runs the new package too
+    cp -r "$DEV/packages/lake-rustfs"/. "$DEV/lake/" && lake_compose up --detach --wait >>"$DEV/logs/lake-up" 2>&1
+    lake_fwd
+  fi
+  say "$m reloaded in $((SECONDS - start)) s: $(tail -1 "$DEV/logs/agent")"
+}
+
+# --- status, logs, web-dev, down -----------------------------------------------------
+memory_mib() { # the platform's containers' memory, in MiB
+  local names
+  names="$(docker ps --format '{{.Names}}' | grep -E '^qd-dev-' ; for m in $(installed_modules); do
+    docker ps --filter "label=com.docker.compose.project=$m" --format '{{.Names}}'; done)"
+  [ -n "$names" ] || { echo 0; return; }
+  # shellcheck disable=SC2086
+  docker stats --no-stream --format '{{.Name}} {{.MemUsage}}' $names | awk '{
+    v = $2; u = v; sub(/[0-9.]+/, "", u); sub(/[A-Za-z]+$/, "", v)
+    m = (u == "GiB") ? v * 1024 : (u == "KiB" || u == "kB") ? v / 1024 : (u == "B") ? 0 : v
+    printf "  %-44s %7.0f MiB\n", $1, m > "/dev/stderr"; t += m } END { printf "%.0f\n", t }'
+}
+
+cmd_status() {
+  [ -f "$STATE" ] || { say "no platform (up to make one)"; return; }
+  local m
+  say "core: $(sed -n 's/^QD_API_IMAGE=//p' "$STATE"), web $(sed -n 's/^CORE_WEB_IMAGE=//p' "$STATE")"
+  docker ps -a --filter name=^qd-dev- --format '  {{.Names}}: {{.Status}}'
+  say "platform $(sudo -n jq -r .version "$R/var/lib/quality-data/updater/installed.json")"
+  for m in $(installed_modules); do
+    say "  $m $(sudo -n jq -r ".modules[\"$m\"].version" "$R/var/lib/quality-data/updater/installed.json"):" \
+      "$(docker compose -p "$m" ps -a --format '{{.Service}}={{.State}}' 2>/dev/null | tr '\n' ' ')"
+  done
+  say "memory of its containers: $(memory_mib) MiB in all"
+}
+
+cmd_logs() {
+  local m=${1:?logs MODULE|core|lake}
+  shift
+  case "$m" in
+    core) for c in api web traefik postgres; do say "== $CN-$c"; docker logs --tail "${TAIL:-50}" "$CN-$c" 2>&1; done ;;
+    lake) lake_compose logs --tail "${TAIL:-100}" "$@" ;;
+    agent) tail -n "${TAIL:-100}" "$DEV/logs/agent" ;;
+    *) docker compose -p "$m" logs --tail "${TAIL:-100}" "$@" ;;
+  esac
+}
+
+cmd_web_dev() {
+  local f="$CORE/internal/core.yml" gw
+  gw="$(docker network inspect bridge -f '{{(index .IPAM.Config 0).Gateway}}')"
+  case "${1:-}" in
+    on) sed -i "s#url: \"http://web:8080\"#url: \"http://host.docker.internal:$VITE_PORT\"#" "$f"
+      say "/ now goes to Vite on this machine's $gw:$VITE_PORT. Run, in a core checkout (your own, or a worktree):"
+      say "  cd apps/web && DEV_HMR_CLIENT_PORT=$PORT pnpm dev --host $gw --port $VITE_PORT --strictPort"
+      say "and open https://$DOMAIN$([ "$PORT" = 443 ] || echo ":$PORT")/ (web-dev off goes back to the web image)" ;;
+    off) sed -i "s#url: \"http://host.docker.internal:$VITE_PORT\"#url: \"http://web:8080\"#" "$f"
+      say "/ goes to the core's web image again" ;;
+    *) die "web-dev on|off" ;;
+  esac
+}
+
+remove_project() { # PROJECT: its containers, volumes and networks
+  docker ps -aq --filter "label=com.docker.compose.project=$1" | xargs -r docker rm -f -v >/dev/null 2>&1
+  docker volume ls -q --filter "label=com.docker.compose.project=$1" | xargs -r docker volume rm >/dev/null 2>&1
+  docker network ls -q --filter "label=com.docker.compose.project=$1" | xargs -r docker network rm >/dev/null 2>&1
+}
+
+cmd_down() {
+  local m mods
+  mods="$(installed_modules)"
+  if [ "${1:-}" != --purge ]; then
+    for m in $mods; do docker compose -p "$m" stop >/dev/null 2>&1; done
+    lake_compose stop >/dev/null 2>&1
+    docker stop "$LAKE_FWD" "$CN-traefik" "$CN-web" "$CN-api" "$CN-postgres" >/dev/null 2>&1
+    say "stopped; volumes and state kept in $DEV (up starts it again, down --purge removes it)"
+    return
+  fi
+  docker rm -f -v "$LAKE_FWD" >/dev/null 2>&1
+  for m in $mods $(modules_of 1) qd-dev-sql "$LAKEP"; do remove_project "$m"; done
+  [ -f "$CORE/current/compose.yml" ] && core_down
+  docker rm -f -v "$CN-postgres" "$CN-api" "$CN-web" "$CN-traefik" >/dev/null 2>&1
+  docker network rm "$DBNET" "$EDGE" "$CN-net" >/dev/null 2>&1
+  docker volume ls -q | grep -E '^qd-dev-' |
+    xargs -r docker volume rm >/dev/null 2>&1
+  docker images --format '{{.Repository}}:{{.Tag}}' | grep '^qd-dev/' | xargs -r docker rmi >/dev/null 2>&1
+  [ -d "$DEV" ] && sudo -n rm -rf -- "${DEV:?}"
+  say "removed: containers, networks, volumes, images qd-dev/* and $DEV"
+}
+
+case "${1:-}" in
+  up) shift; cmd_up "$@" ;;
+  reload) shift; cmd_reload "$@" ;;
+  status) cmd_status ;;
+  logs) shift; cmd_logs "$@" ;;
+  web-dev) shift; cmd_web_dev "$@" ;;
+  down) shift; cmd_down "$@" ;;
+  *) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac

@@ -1,0 +1,8 @@
+# The stand-in's one service: it only sleeps (module.yaml).
+name: qd-dev-sql
+services:
+  coordinator:
+    image: ${IMAGE_COORDINATOR:?}
+    command: ["sleep", "2147483647"]
+    restart: unless-stopped
+    stop_grace_period: 1s
