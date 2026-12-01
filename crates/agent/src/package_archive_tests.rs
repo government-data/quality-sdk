@@ -97,3 +97,63 @@ fn a_link_a_path_out_of_the_package_or_no_file_is_refused() {
     assert!(listing(&d.join("garbage.tar.gz")).is_err());
     std::fs::remove_dir_all(d).unwrap();
 }
+
+/// One pax record: `<length> <key>=<value>\n`, the length counting itself.
+fn pax_record(key: &str, value: &str) -> String {
+    let rest = format!(" {key}={value}\n");
+    let mut len = rest.len() + 1;
+    while format!("{len}").len() + rest.len() != len {
+        len += 1;
+    }
+    format!("{len}{rest}")
+}
+
+fn append_pax(tar: &mut Builder<GzEncoder<File>>, kind: EntryType, name: &str, record: &str) {
+    let mut h = Header::new_ustar();
+    h.set_entry_type(kind);
+    h.set_size(record.len() as u64);
+    h.set_mode(0o666);
+    tar.append_data(&mut h, name, record.as_bytes()).unwrap();
+}
+
+/// A package as `git archive --format=tar.gz` writes it: a pax global
+/// header first (the commit), a pax extended header for a long path.
+fn git_archive_like(d: &Path) -> PathBuf {
+    raw(d, "git.tar.gz", |tar| {
+        let commit = pax_record("comment", &"a".repeat(40));
+        append_pax(tar, EntryType::XGlobalHeader, "pax_global_header", &commit);
+        let long = format!("docs/{}/page.md", "n".repeat(120));
+        let path = pax_record("path", &long);
+        for (name, text, mode) in [
+            ("compose.yml", "v1", 0o664),
+            ("docs/page.md", "long", 0o664),
+            ("bin/run", "#!/bin/sh", 0o775),
+        ] {
+            if name == "docs/page.md" {
+                append_pax(tar, EntryType::XHeader, "PaxHeaders/page.md", &path);
+            }
+            let mut h = Header::new_ustar();
+            h.set_size(text.len() as u64);
+            h.set_mode(mode);
+            h.set_cksum();
+            tar.append_data(&mut h, name, text.as_bytes()).unwrap();
+        }
+    })
+}
+
+#[test]
+fn a_git_archive_package_is_read_without_its_pax_headers() {
+    let d = dir("git-archive");
+    let p = git_archive_like(&d);
+    let long = format!("docs/{}/page.md", "n".repeat(120));
+    let want = ["bin/run", "compose.yml", long.as_str()];
+    assert_eq!(listing(&p).unwrap(), want);
+    extract(&p, &d.join("out")).unwrap();
+    assert_eq!(files_under(&d.join("out")).unwrap(), want);
+    assert!(!d.join("out/pax_global_header").exists());
+    assert_eq!(
+        std::fs::read_to_string(d.join("out").join(&long)).unwrap(),
+        "long"
+    );
+    std::fs::remove_dir_all(d).unwrap();
+}

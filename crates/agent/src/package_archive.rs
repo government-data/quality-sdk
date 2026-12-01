@@ -1,7 +1,9 @@
 //! A module's package as a file: a gzipped tar read and written in the
 //! agent's own process (no `tar` command). Only regular files and
 //! directories with plain relative paths are taken from a package; a link,
-//! a device, an absolute path or a `..` refuses the whole package.
+//! a device, an absolute path or a `..` refuses the whole package. A pax
+//! global header (`git archive` writes one first) is metadata and is
+//! skipped; per-file pax headers are read by the `tar` crate itself.
 
 use std::collections::BTreeSet;
 use std::fs::File;
@@ -30,6 +32,11 @@ fn member_path(path: &Path) -> Result<Option<PathBuf>, String> {
     Ok((!out.as_os_str().is_empty()).then_some(out))
 }
 
+/// A pax global header: metadata for the whole archive, never a member.
+fn is_global_header(kind: EntryType) -> bool {
+    kind == EntryType::XGlobalHeader
+}
+
 fn open(package: &Path) -> Result<Archive<GzDecoder<File>>, String> {
     let f = File::open(package).map_err(|e| format!("{}: {e}", package.display()))?;
     Ok(Archive::new(GzDecoder::new(f)))
@@ -50,6 +57,7 @@ pub fn listing(package: &Path) -> Result<Vec<String>, String> {
                 files.insert(rel.to_string_lossy().into_owned());
             }
             EntryType::Directory => {}
+            kind if is_global_header(kind) => {}
             other => {
                 return Err(format!(
                     "the package has {} that is not a file or a directory ({other:?})",
@@ -74,6 +82,9 @@ pub fn extract(package: &Path, dir: &Path) -> Result<(), String> {
         let Some(rel) = member_path(&path)? else {
             continue;
         };
+        if is_global_header(entry.header().entry_type()) {
+            continue;
+        }
         let to = dir.join(&rel);
         if entry.header().entry_type() == EntryType::Directory {
             std::fs::create_dir_all(&to).map_err(|e| format!("{}: {e}", to.display()))?;
