@@ -41,6 +41,8 @@ WORKER=qd-dev-trino-1
 R="$DEV/root"
 CORE="$R/opt/quality-data/quality-data"
 DBNET=qd-dev-db
+CATNET=qd-dev-catalog
+DOLT_IMAGE=docker.io/dolthub/dolt-sql-server:2.6.1
 GW="$(docker network inspect bridge -f '{{(index .IPAM.Config 0).Gateway}}')" # host-gateway
 METRICS=qd-dev-metrics
 PGVOL=qd-dev-core-pgdata
@@ -157,6 +159,28 @@ core_settings() {
     CORE_ENTRYPOINTS+=$'\n'"  web: { address: \":80\", http: { redirections: { entryPoint: { to: websecure, scheme: https } } } }"
     CORE_TRAEFIK_ARGS+=(-p 127.0.0.1:80:80)
   fi
+}
+
+# Dolt, the catalog, as the core's infra/dolt (without its TLS): the API
+# reaches it on qd-dev-catalog as qd-dev-core-dolt. Without it the API
+# serves no quality route Trino's rules ask (job-grants).
+dolt_up() {
+  local d="$DEV/dolt" pw
+  mkdir -p "$d/init"
+  for f in init/10-app-user.sh init/20-catalog.sh config.yaml; do core_file "infra/dolt/$f" "$d/$f"; done
+  chmod 0755 "$d" "$d/init" "$d"/init/* && chmod 0644 "$d/config.yaml"
+  pw="$(openssl rand -hex 16)"
+  docker network create --internal "$CATNET" >/dev/null
+  docker run -d --name "$CN-dolt" --restart unless-stopped --network "$CATNET" \
+    -e "DOLT_ROOT_PASSWORD=$(openssl rand -hex 16)" -e DOLT_ROOT_HOST=localhost -e DOLT_APP_USER=qd_app \
+    -e "DOLT_APP_PASSWORD=$pw" -e DOLT_LOG_LEVEL=warning -e DOLT_MAX_CONNECTIONS=200 \
+    -v "$CN-dolt:/var/lib/dolt" -v "$d/config.yaml:/etc/dolt/servercfg.d/config.yaml:ro" \
+    -v "$d/init:/docker-entrypoint-initdb.d:ro" "$DOLT_IMAGE" >/dev/null || return 1
+  for _ in $(seq 60); do
+    docker exec "$CN-dolt" dolt sql -q 'SELECT 1' >/dev/null 2>&1 && break
+    sleep 2
+  done
+  CORE_API_ARGS+=(-e "DOLT_URL=mysql://qd_app:$pw@$CN-dolt:3306")
 }
 
 core_dev_routes() { # the core's name by SNI to the internal entry point, as internal-sni.yml
@@ -287,7 +311,7 @@ fresh_up() {
   for m in $(modules_of "$WITH_TRINO") quality-data "$LAKEP"; do
     [ -z "$(docker ps -aq --filter "label=com.docker.compose.project=$m")" ] || die "a Compose project $m exists: not touching it"
   done
-  docker network inspect "$DBNET" >/dev/null 2>&1 && die "the network $DBNET exists"
+  for n in "$DBNET" "$CATNET"; do docker network inspect "$n" >/dev/null 2>&1 && die "the network $n exists"; done
   mkdir -p "$DEV/logs" "$BIN" "$DEV/packages"
   cp "$EXAMPLES/module_offline" "$EXAMPLES/update_offline" "$BIN/"
   core_images
@@ -301,7 +325,13 @@ fresh_up() {
   core_settings
   core_preflight || die "the core's names or ports are taken"
   say "starting the core"
+  dolt_up || die "Dolt did not start"
   core_up || die "the core did not start"
+  docker network connect "$CATNET" "$CN-api" && docker restart "$CN-api" >/dev/null # it reaches Dolt from its start
+  for _ in $(seq 60); do
+    core_agent_call GET /updater/v1/version | jq -e .version >/dev/null 2>&1 && break
+    sleep 1
+  done
   core_dev_routes
   printf 'APP_DOMAIN=%s\nINTERNAL_DOMAIN=%s\nQD_MACHINE_DIR=%s\nQD_TLS_MODE=file\n' \
     "$DOMAIN" "$INTERNAL_DOMAIN" "$DEV/app" >>"$CORE/.env"
@@ -322,7 +352,7 @@ EOF
     add_module "$m" || die "stopped at $m (the rest is up: status, logs $m)"
     if [ "$m" = query-trino ]; then
       say "placing query-trino's trino-worker role on $WORKER"
-      ATTACH_TO=engine-trino_engine NODE_ENV=TRINO_TIER=xs node_place "$WORKER" query-trino ||
+      ATTACH_TO=engine-trino_engine NODE_ENV=TRINO_TIER=s SECRETS_FROM=engine-trino node_place "$WORKER" query-trino ||
         die "the Trino worker did not start (logs: $DEV/logs/node-$WORKER)"
     fi
     loopbacks # before the next module, which may need this one's sign-in
@@ -336,13 +366,13 @@ start_all() { # a platform made before: start what down stopped
     [ "$(docker inspect -f '{{.State.Health.Status}}' "$CN-postgres")" = healthy ] && break
     sleep 1
   done
-  docker start "$CN-api" "$CN-web" "$CN-traefik" >/dev/null
+  docker start "$CN-dolt" "$CN-api" "$CN-web" "$CN-traefik" >/dev/null
   lake_compose start >/dev/null 2>&1
   lake_fwd
   docker start "$LAKE_FWD" >/dev/null
   local m
   for m in $(installed_modules); do docker compose -p "$m" start >/dev/null 2>&1 || say "$m did not start: logs $m"; done
-  docker compose -p "qd-dev-$WORKER" start >/dev/null 2>&1
+  docker compose -p "$WORKER" start >/dev/null 2>&1
   loopbacks
 }
 
@@ -474,17 +504,17 @@ cmd_down() {
     for m in $mods; do docker compose -p "$m" stop >/dev/null 2>&1; done
     lake_compose stop >/dev/null 2>&1
     docker ps -aq --filter name=^qd-dev-loop- | xargs -r docker rm -f >/dev/null 2>&1
-    docker compose -p "qd-dev-$WORKER" stop >/dev/null 2>&1
-    docker stop "$LAKE_FWD" "$CN-traefik" "$CN-web" "$CN-api" "$CN-postgres" >/dev/null 2>&1
+    docker compose -p "$WORKER" stop >/dev/null 2>&1
+    docker stop "$LAKE_FWD" "$CN-traefik" "$CN-web" "$CN-api" "$CN-dolt" "$CN-postgres" >/dev/null 2>&1
     say "stopped; volumes and state kept in $DEV (up starts it again, down --purge removes it)"
     return
   fi
   docker ps -aq --filter name=^qd-dev-loop- | xargs -r docker rm -f >/dev/null 2>&1
   docker rm -f -v "$LAKE_FWD" >/dev/null 2>&1
-  for m in $mods $(modules_of 1) qd-dev-sql "$LAKEP" "qd-dev-$WORKER"; do remove_project "$m"; done
+  for m in $mods $(modules_of 1) qd-dev-sql "$LAKEP" "$WORKER"; do remove_project "$m"; done
   [ -f "$CORE/current/compose.yml" ] && core_down
-  docker rm -f -v "$CN-postgres" "$CN-api" "$CN-web" "$CN-traefik" >/dev/null 2>&1
-  docker network rm "$DBNET" "$EDGE" "$CN-net" >/dev/null 2>&1
+  docker rm -f -v "$CN-postgres" "$CN-api" "$CN-web" "$CN-traefik" "$CN-dolt" >/dev/null 2>&1
+  docker network rm "$DBNET" "$CATNET" "$EDGE" "$CN-net" >/dev/null 2>&1
   # The build caches (qd-dev-cargo, qd-dev-target-*) stay: docker volume rm them to free the disk.
   docker volume ls -q | grep -E '^qd-dev-' | grep -v -E '^qd-dev-(cargo|target-)' |
     xargs -r docker volume rm >/dev/null 2>&1

@@ -48,17 +48,21 @@ machine_call() { # NAME METHOD PATH [curl args]: as that machine, on the interna
 
 registry_token() { # an invented registry token: the core answers the registry only while it holds one
   core_agent_call PUT /updater/v1/registry -o /dev/null -H 'content-type: application/json' \
-    -d "{\"host\":\"qd-dev.invalid\",\"username\":\"AWS\",\"password\":\"invented\",\"expires_at\":\"$(date -u -d '+30 days' +%Y-%m-%dT%H:%M:%SZ)\"}"
+    -d "{\"host\":\"qd-dev.invalid\",\"username\":\"AWS\",\"password\":\"invented\",\"expires_at\":\"$(date -u -d '+11 hours' +%Y-%m-%dT%H:%M:%SZ)\"}"
 }
 
 node_compose() { # NAME MODULE ARGS: the role's project on this host
   local d="$DEV/nodes/$1/$2"
-  docker compose --project-name "qd-dev-$1" --project-directory "$d" --file "$d/compose.yml" --env-file "$d/.env" "${@:3}"
+  docker compose --project-name "$1" --project-directory "$d" --file "$d/compose.yml" --env-file "$d/.env" "${@:3}"
 }
 
 # node_place NAME MODULE: the module's role on machine NAME from the
 # registry's answer, then up. Its containers join each network of
-# ATTACH_TO (the master module's) under the machine's name.
+# ATTACH_TO (the master module's) under the machine's name. The role's
+# secrets taken from another module (`from:` a capability) are sent to the
+# core by the agent's service round, which module_offline does not run:
+# with none in the answer they are read from SECRETS_FROM's (the providing
+# module's) secrets on the master, as that round would send them.
 node_place() {
   local name=$1 module=$2 answer m d uid i n f
   registry_token
@@ -66,6 +70,7 @@ node_place() {
   m="$(jq -c --arg m "$module" '.modules[]? | select(.name == $m)' <<<"$answer")"
   [ -n "$m" ] || { echo "the registry hands $name no $module: $(jq -c 'del(.password) | .modules[]?.name' <<<"$answer" 2>/dev/null | head -c 200)"; return 1; }
   uid="$(jq -r '.uid' <<<"$m")"
+  [ "$uid" != 0 ] || uid=1000 # an agent that told none: the images' user
   d="$DEV/nodes/$name/$module"
   as_root "rm -rf '$d'"
   mkdir -p "$d/secrets" "$d/machine"
@@ -73,12 +78,18 @@ node_place() {
   for ((i = 0; i < n; i++)); do
     f="$d/$(jq -r ".files[$i].path" <<<"$m")"
     mkdir -p "$(dirname "$f")"
-    jq -r ".files[$i].content" <<<"$m" | base64 -d >"$f"
+    jq -r ".files[$i].content_base64" <<<"$m" | base64 -d >"$f"
     if [ "$(jq -r ".files[$i].executable" <<<"$m")" = true ]; then chmod 0755 "$f"; else chmod 0644 "$f"; fi
   done
   for f in $(jq -r '.secrets | keys[]' <<<"$m"); do
     jq -j --arg k "$f" '.secrets[$k]' <<<"$m" >"$d/secrets/$f"
   done
+  if [ "$(jq '.secrets | length' <<<"$m")" = 0 ] && [ -n "${SECRETS_FROM:-}" ]; then
+    for f in $(yq -r '.topology.roles[].secrets[]?.name' "$d/module.yaml" 2>/dev/null ||
+      yq -r '.topology.roles[].secrets[]?.name' "$DEV/packages/$module/module.yaml"); do
+      sudo -n cat "$R/opt/quality-data/$SECRETS_FROM/secrets/$f" >"$d/secrets/$f"
+    done
+  fi
   cp "$DEV/machines/$name/machine.pem" "$DEV/machines/$name/ca.crt" "$d/machine/"
   {
     jq -r '.env | to_entries[] | "\(.key)=\(.value)"' <<<"$m"
@@ -91,18 +102,26 @@ node_place() {
   sed -i -E '/^\s+ports: \[.*\]\s*$/d' "$d/compose.yml"
   as_root "chown -R $uid:$uid '$d/secrets' '$d/machine' && chmod 0500 '$d/secrets' '$d/machine' &&
     chmod 0400 '$d/secrets'/* '$d/machine'/*"
+  # query-trino's `spill` volume is made by Docker owned by root, and Trino
+  # (uid 1000) refuses a spill path it cannot write: made here for that uid
+  # first (reported; a real node meets the same).
+  if [ "$module" = query-trino ]; then
+    docker volume create --label "com.docker.compose.project=$name" --label com.docker.compose.volume=spill \
+      "${name}_spill" >/dev/null
+    docker run --rm -v "${name}_spill:/s" "$PIN_BUSYBOX" chown 1000:1000 /s
+  fi
   local services
   mapfile -t services < <(jq -r '.services[]' <<<"$m")
   node_compose "$name" "$module" up --detach --no-build --wait --wait-timeout 300 "${services[@]}" \
     >"$DEV/logs/node-$name" 2>&1 &
   local pid=$! net c
   for _ in $(seq 300); do # its machine's name on the master module's networks, once its containers exist
-    for c in $(docker ps -aq --filter "label=com.docker.compose.project=qd-dev-$name"); do
-      [ "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$c")" = "qd-dev-${name}_default" ] || continue
+    for c in $(docker ps -aq --filter "label=com.docker.compose.project=$name"); do
+      [ "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$c")" = "${name}_default" ] || continue
       for net in ${ATTACH_TO:-}; do
         docker network connect --alias "$name" "$net" "$c" >/dev/null 2>&1
       done
-      docker network connect --alias "$LAKE" "qd-dev-${name}_default" "$LAKE_FWD" >/dev/null 2>&1
+      docker network connect --alias "$LAKE" "${name}_default" "$LAKE_FWD" >/dev/null 2>&1
       break 2
     done
     kill -0 "$pid" 2>/dev/null || break
